@@ -3,6 +3,13 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.66',
+    data: '24/11/2026',
+    itens: [
+      'Automação › URA Legado: as pastas dos logs passam para a CPSNETUR99 (\\\\CPSNETUR99\\lmcti\\Data\\UraLog\\… e \\\\CPSNETUR99\\lmcti\\Data\\IntegracaoLog\\…, arquivos com o Node 1899). Quem tinha salvo uma URA de BH é corrigido sozinho ao abrir a aba.',
+    ],
+  },
+  {
     numero: '2.65',
     data: '24/11/2026',
     itens: [

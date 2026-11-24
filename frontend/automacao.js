@@ -107,6 +107,27 @@ function _autoCarregarConfig() {
       if (c && typeof c === 'object') autoConfig = { tipo: c.tipo || '', valores: c.valores || {} };
     }
   } catch (e) { /* navegador sem storage: segue só em memória */ }
+  _autoMigrarUraDesativada();
+}
+// Config salva com uma URA Legado que foi desativada (ex.: BHZNETAECUR98): passa para a URA que ficou,
+// refazendo o número e as pastas dos logs (que apontavam para a máquina antiga).
+function _autoMigrarUraDesativada() {
+  const valores = autoConfig.valores.ura_legado;
+  if (!valores || !valores.destino) return;
+  const d = _autoDestinoEscolhido('ura_legado');
+  if (!d || d.id === valores.destino) return;
+  valores.destino = d.id;
+  valores.numero_destino = d.telefone;
+  _autoPreencherPastasUraLegado(valores, d);
+  _autoSalvarConfig();
+}
+// URA Legado: os logs ficam numa pasta de rede da própria URA, separados por dia, node e canal.
+function _autoPreencherPastasUraLegado(valores, d) {
+  valores.ura_acesso = 'Pasta de rede Windows (SMB)';
+  valores.ura_diretorio = `\\\\${d.host || d.nome}\\lmcti\\Data\\UraLog\\AAAA\\MM\\DD\\`;
+  valores.ura_padrao_arquivo = `URADebug_AAAA-MM-DD_${d.node}_<canal>.txt`;
+  valores.ura_diretorio_integracao = `\\\\${d.host || d.nome}\\lmcti\\Data\\IntegracaoLog\\AAAA\\MM\\DD\\`;
+  valores.ura_padrao_integracao = `IntegracaoDebug_AAAA-MM-DD_${d.node}_<canal>.txt`;
 }
 function _autoSalvarConfig() {
   try { localStorage.setItem(AUTO_CHAVE_CONFIG, JSON.stringify(autoConfig)); } catch (e) {}
@@ -389,11 +410,7 @@ function autoEscolherDestino(id) {
   if (d && d.telefone) valores.numero_destino = d.telefone;
   // URA Legado: os logs ficam numa pasta de rede da própria URA, separados por dia, node e canal.
   if (d && tipo === 'ura_legado') {
-    valores.ura_acesso = 'Pasta de rede Windows (SMB)';
-    valores.ura_diretorio = `\\\\${d.host || d.nome}\\lmcti\\Data\\UraLog\\AAAA\\MM\\DD\\`;
-    valores.ura_padrao_arquivo = `URADebug_AAAA-MM-DD_${d.node}_<canal>.txt`;
-    valores.ura_diretorio_integracao = `\\\\${d.host || d.nome}\\lmcti\\Data\\IntegracaoLog\\AAAA\\MM\\DD\\`;
-    valores.ura_padrao_integracao = `IntegracaoDebug_AAAA-MM-DD_${d.node}_<canal>.txt`;
+    _autoPreencherPastasUraLegado(valores, d);
     if (!valores.ura_chave_busca) valores.ura_chave_busca = 'ANI + horário da ligação';
   }
   // ROGUE: a chamada é achada no Conversation Finder (From = ANI + horário) e aberta como trace no Jaeger.
