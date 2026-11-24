@@ -3,6 +3,13 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.65',
+    data: '24/11/2026',
+    itens: [
+      'Automação › URA Legado: as URAs de BH (BHZNETUR95, BHZNETUR96, BHZETAECUR98 e BHZNETAECUR99) foram desativadas; fica só a CPSNETUR99 (IP 172.19.1.29, Node 1899, 0019 2137-5400), já escolhida.',
+    ],
+  },
+  {
     numero: '2.64',
     data: '30/10/2026',
     itens: [

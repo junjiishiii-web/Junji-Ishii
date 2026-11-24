@@ -33,16 +33,13 @@ const AUTO_TIPOS = {
 
 // Para onde as chamadas vão. URA Legado: cada URA tem o seu número. ROGUE (CRN):
 // um único número e um código por esteira de homologação.
-// Telefones no formato discado pelo Avaya: 00 + DDD + número (ex.: 0031 2108-6950 → 003121086950).
+// Telefones no formato discado pelo Avaya: 00 + DDD + número (ex.: 0019 2137-5400 → 001921375400).
 // "host" = nome da máquina na rede quando difere do nome exibido (usado no caminho dos logs).
 const AUTO_DESTINOS = {
   ura_legado: {
     titulo: 'URA que vai receber as chamadas',
     itens: [
-      { id: 'BHZNETUR95', nome: 'BHZNETUR95', ip: '10.0.132.19', node: '3095', telefone: '0031 2108-6290' },
-      { id: 'BHZNETUR96', nome: 'BHZNETUR96', ip: '10.227.1.181', node: '3096', telefone: '0031 2108-6490' },
-      { id: 'BHZETAECUR98', nome: 'BHZETAECUR98', host: 'BHZNETAECUR98', ip: '172.23.30.145', node: '3198', telefone: '0031 2108-6950' },
-      { id: 'BHZNETAECUR99', nome: 'BHZNETAECUR99', ip: '172.23.30.146', node: '3199', telefone: '0031 2108-9290' },
+      // As URAs de BH (BHZNETUR95/96, BHZETAECUR98, BHZNETAECUR99) foram desativadas: só a de Campinas atende.
       { id: 'CPSNETUR99', nome: 'CPSNETUR99', ip: '172.19.1.29', node: '1899', telefone: '0019 2137-5400' },
     ],
   },
@@ -62,7 +59,8 @@ function _autoDestinoEscolhido(tipo) {
   const lista = AUTO_DESTINOS[tipo];
   if (!lista) return null;
   const id = _autoValor(tipo, 'destino');
-  return lista.itens.find(d => d.id === id) || null;
+  // Com uma única opção ela já vem escolhida (inclusive para quem tinha salvo uma URA que foi desativada).
+  return lista.itens.find(d => d.id === id) || (lista.itens.length === 1 ? lista.itens[0] : null);
 }
 
 // Campos por grupo. "tipos" = em quais tecnologias o campo aparece; "obrigatorio" = conta para o "pronto para gerar".
