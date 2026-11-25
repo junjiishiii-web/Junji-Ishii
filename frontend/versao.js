@@ -3,6 +3,13 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.69',
+    data: '25/11/2026',
+    itens: [
+      'Chave desativada ("DNIS fora da chave X"): COM marcação (SP) nova continua CT PROGRESSIVO do projeto (só vem depois dos CTs de chave ligada); SEM marcação nova é REGRESSIVO — valida o que já existe em produção, garantindo que o projeto novo suba com a chave desligada sem impactar o legado. Corrige a 2.68, que mandava todos para o regressivo.',
+    ],
+  },
+  {
     numero: '2.68',
     data: '25/11/2026',
     itens: [

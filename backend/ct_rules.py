@@ -1751,11 +1751,12 @@ class GeradorCT:
                         else:
                             passo_acao = _step_transicao(self.spec_model, nome_real, t, sp_t, perfil)
                         steps_jornada = [passo_acao] + steps_jornada
-                    chave_off = bool(_RX_CHAVE_DESATIVADA.search(t["condicao"] or ""))
+                    # Chave DESATIVADA ("fora da chave") SEM marcacao nova: valida o que ja existe em producao (o projeto
+                    # novo sobe com a chave desligada e nao pode impactar o legado) = REGRESSIVO. Com SP NOVO a condicao
+                    # e escopo do projeto e fica como CT progressivo (so ordenado depois dos de chave ligada).
+                    chave_off = bool(_RX_CHAVE_DESATIVADA.search(t["condicao"] or "")) and not (sp_t and sp_t[1] in self._sps_novos)
                     if eh_irmao or chave_off:
-                        # Ramo oposto / chave DESATIVADA ("fora da chave"): e fluxo LEGADO preservado = REGRESSIVO, nao
-                        # teste progressivo — entra no bloco regressivo, depois dos CTs do projeto (o SP novo que ele
-                        # marcar continua contando na cobertura da VersionamentoBI).
+                        # Ramo oposto / chave desativada sem SP novo: entra no bloco regressivo, depois dos CTs do projeto.
                         self._irmaos_regressivos.append(dict(
                             estado=nome_real,
                             alteracao=f"Regressivo — ramo oposto / chave desativada (fluxo legado preservado) — condição: {t['condicao']}",
