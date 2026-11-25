@@ -3,6 +3,13 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.71',
+    data: '25/11/2026',
+    itens: [
+      'Nome do CT: sai "na jornada de homologação" (todos os testes são em HML) e ANINÃO/ANISIM só aparece quando a SPEC exige. O "Dado" descreve o cliente pelo que o CT precisa — de onde liga (celular/fixo) e a primeira chave do caminho: "Dado cliente que liga de celular com a chave DNISHabilitaWhatsInicio ativa, Quando Chave HabilitaMenuPME LIGADA, DNIS na chave DNISHabilitaPME e das 00:00 às 11:59, Então …". As últimas condições do caminho vão no "Quando"; se não couber nos 255 caracteres do XRAY, o prompt sai do nome (continua nos steps).',
+    ],
+  },
+  {
     numero: '2.70',
     data: '25/11/2026',
     itens: [

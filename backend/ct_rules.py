@@ -83,6 +83,68 @@ def _eh_ramo_erro_bfs(condicao):
     return bool(_ERRO_BFS_RE.search(condicao or ""))
 
 
+_RX_CHAVE_ON = re.compile(r"\bchaves?\s+\[?([A-Za-z][A-Za-z0-9_]{4,})\]?\s*(?:=\s*)?(?:ligad[ao]|ativad[ao]|habilitad[ao]|ativa)\b", re.IGNORECASE)
+_RX_CHAVE_OFF = re.compile(r"\bchaves?\s+\[?([A-Za-z][A-Za-z0-9_]{4,})\]?\s*(?:=\s*)?(?:desligad[ao]|desativad[ao]|desabilitad[ao]|inativa)\b", re.IGNORECASE)
+_RX_DNIS_NA = re.compile(r"\bdnis\s+na\s+chave\s+\[?([A-Za-z][A-Za-z0-9_]{4,})\]?", re.IGNORECASE)
+_RX_DNIS_FORA = re.compile(r"\bdnis\s+fora\s+d[ao]s?\s+chaves?\s+\[?([A-Za-z][A-Za-z0-9_]{4,})\]?", re.IGNORECASE)
+
+
+def _dado_do_ct(steps_ate_validacao, contexto):
+    """"Dado" do nome do CT, SO com o que a SPEC exige para cair nesse caminho: ANI (so se a condicao diz), de onde o
+    cliente liga (celular/fixo) e as chaves ligadas/desligadas ate chegar la. Sem nada: "cliente"."""
+    textos = list(contexto or [])
+    for st in (steps_ate_validacao or [])[1:-1]:
+        m = re.search(r"\((.*)\)(?:\s*➜.*)?\s*$", str(st.get("acao") or ""), re.DOTALL)
+        if m:
+            textos.append(m.group(1))
+    alvo = " > ".join(textos)
+    ligadas, desligadas = [], []
+
+    def _add(lista, nome):
+        if nome.lower() not in {x.lower() for x in lista} and nome.lower() not in {x.lower() for x in (ligadas + desligadas)}:
+            lista.append(nome)
+
+    # chaves: so as da condicao do proprio CT (o que o cliente precisa ter para entrar por aqui); as dos saltos anteriores
+    # ficam no pre-requisito/massa
+    alvo_chaves = " > ".join(contexto or [])
+    achadas = []
+    for rx, ligada in ((_RX_CHAVE_ON, True), (_RX_DNIS_NA, True), (_RX_CHAVE_OFF, False), (_RX_DNIS_FORA, False)):
+        for m in rx.finditer(alvo_chaves):
+            if not re.fullmatch(r"ani(sim|nao)", normalizar_chave(m.group(1)).replace("_", "")):
+                achadas.append((m.start(), m.group(1), ligada))
+    for _pos, nome, ligada in sorted(achadas):
+        _add(ligadas if ligada else desligadas, nome)
+    # a chave de "Chave X LIGADA" do mesmo nome que apareceu desligada em outro trecho prevalece como ligada se vier antes
+    cliente = "cliente"
+    if re.search(r"\bani\s*n[aã]o\b|aninao", alvo, re.IGNORECASE):
+        cliente += " ANINÃO"
+    elif re.search(r"\bani\s*sim\b|anisim", alvo, re.IGNORECASE):
+        cliente += " ANISIM"
+    if re.search(r"n[aã]o\s+ligou\s+de\s+celular|ligou\s+de\s+celular\??\s*[:=-]?\s*n[aã]o", alvo, re.IGNORECASE):
+        cliente += " que não liga de celular"
+    elif re.search(r"ligou\s+de\s+celular", alvo, re.IGNORECASE):
+        cliente += " que liga de celular"
+    ligadas, desligadas = ligadas[:1], desligadas[:1]
+    if ligadas:
+        cliente += (" com a chave " + ligadas[0] + " ativa") if len(ligadas) == 1 else (
+            " com as chaves " + ", ".join(ligadas[:-1]) + " e " + ligadas[-1] + " ativas")
+    if desligadas:
+        cliente += (" e " if ligadas else " com ") + (
+            f"a chave {desligadas[0]} desativada" if len(desligadas) == 1 else f"as chaves {' e '.join(desligadas)} desativadas")
+    return cliente
+
+
+def _juntar_quando(segmentos):
+    """Junta as ultimas condicoes do caminho + a do CT numa frase so: "A, B e c"."""
+    segs = [str(x).strip() for x in segmentos if str(x or "").strip()]
+    if not segs:
+        return ""
+    for i in range(1, len(segs)):
+        if len(segs[i]) > 1 and segs[i][0].isupper() and segs[i][1].islower():
+            segs[i] = segs[i][0].lower() + segs[i][1:]
+    return segs[0] if len(segs) == 1 else ", ".join(segs[:-1]) + " e " + segs[-1]
+
+
 def _eh_ramo_erro(condicao):
     """Saida de erro/repeticao (por tentativa, silencio, entrada invalida): nao faz parte da jornada de ponta a ponta."""
     return _eh_transicao_rej_sil(condicao) or bool(_RAMO_ERRO_RE.search(condicao or ""))
@@ -1357,11 +1419,18 @@ class GeradorCT:
                 alvo_txt = f"ir para o estado {destino_txt}" if destino_txt and destino_txt not in ("-", "—") else "seguir o fluxo"
                 if prompt_id and prompt_id not in ("-", "—"):
                     alvo_txt += f" (prompt {prompt_id})"
-                prefixo = f"Dado cliente {perfil_txt} na jornada de homologação, Quando "
+                # "Dado" = o ambiente (de onde liga, chaves do inicio da jornada); "Quando" = as ultimas condicoes que
+                # decidem o CT (as 2 ultimas do caminho + a do CT).
+                ctx_quando = list(contexto_ct)[-2:]
+                prefixo = f"Dado {_dado_do_ct(steps[:n_montados], list(contexto_ct))}, Quando "
+                quando_txt = _juntar_quando(ctx_quando + [cond_ct])
                 sufixo = f", Então URA deve {alvo_txt} e {resultado_gherkin}."
-                gherkin = montar_gherkin(prefixo, cond_ct, sufixo)
+                if len(prefixo) + len(quando_txt) + len(sufixo) > MAX_GHERKIN and prompt_id and prompt_id not in ("-", "—"):
+                    # o limite de 255 do XRAY nao deixa caber tudo: o prompt fica nos steps, a condicao inteira no nome
+                    sufixo = f", Então URA deve {alvo_txt.replace(f' (prompt {prompt_id})', '')} e {resultado_gherkin}."
+                gherkin = montar_gherkin(prefixo, quando_txt, sufixo)
             else:
-                prefixo = f"Dado cliente {perfil_txt} na jornada de homologação, Quando percorrer o caminho de entrada até o estado {estado} ("
+                prefixo = f"Dado {_dado_do_ct(steps[:n_montados], contexto_ct)}, Quando percorrer o caminho de entrada até o estado {estado} ("
                 sufixo = f"), Então URA deve {resultado_gherkin}."
                 gherkin = montar_gherkin(prefixo, alteracao or "garantia de fluxo", sufixo)
 
