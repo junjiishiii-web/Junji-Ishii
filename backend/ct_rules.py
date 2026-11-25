@@ -1614,9 +1614,13 @@ class GeradorCT:
 
             # L4: 1 CT por transicao/SP novo do estado alterado (salvo condicionais identicas)
             # L2: ANINAO antes de ANISIM
+            ordem_na_spec = {id(t_o): i_o for i_o, t_o in enumerate(transicoes)}
+
             def _chave_ordenacao(t):
+                # ANINAO antes de ANISIM; dentro de cada perfil, na ORDEM EM QUE A SPEC LISTA as saidas do estado
+                # (o QA le o CT-01 e ve a primeira linha marcada da SPEC, nao uma ordem alfabetica).
                 restr = extrair_restricoes_sessao(t["condicao"])
-                return (0 if restr.get("ani") != "anisim" else 1, 1 if _RX_CHAVE_DESATIVADA.search(t["condicao"] or "") else 0, t["condicao"])
+                return (0 if restr.get("ani") != "anisim" else 1, ordem_na_spec.get(id(t), 0))
 
             vistos_condicao = set()
             cts_antes = len(self.casos_teste)

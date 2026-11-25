@@ -3,6 +3,13 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.70',
+    data: '25/11/2026',
+    itens: [
+      'Ordem dos CTs de um estado agora segue a ORDEM DA SPEC (a primeira saída marcada na SPEC vira o CT-01), em vez de ordem alfabética da condição. ANINÃO continua antes de ANISIM.',
+    ],
+  },
+  {
     numero: '2.69',
     data: '25/11/2026',
     itens: [
