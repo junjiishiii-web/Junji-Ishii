@@ -3,6 +3,13 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.67',
+    data: '25/11/2026',
+    itens: [
+      'Ramo oposto da condicional nova (chave desativada / fora da chave / fluxo legado com SP já existente) deixa de ser CT do projeto: agora entra no bloco REGRESSIVO, depois dos CTs progressivos. Os CTs do projeto (bloco 1 em diante) ficam só com o que é novo desta versão; ramos de chave desativada que ainda têm SP novo continuam no projeto, mas vêm por último.',
+    ],
+  },
+  {
     numero: '2.66',
     data: '24/11/2026',
     itens: [

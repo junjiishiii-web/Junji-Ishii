@@ -69,6 +69,9 @@ def _condicao_do_ct(alteracao, transicao_final):
     return partes[-1], partes[:-1]
 
 
+# Ramo de chave DESATIVADA / "fora da chave": e comportamento LEGADO preservado (regressivo), nao teste progressivo.
+_RX_CHAVE_DESATIVADA = re.compile(r"fora d[ao]s?\s+chaves?|desativad\w*|desligad\w*|desabilitad\w*|\binativ\w*", re.IGNORECASE)
+
 _ERRO_BFS_RE = re.compile(
     r"tratativas?\s+de\s+erro|inv[aá]lid|\bmax\w*|terceira\s+vez|3[ªa]\s+vez|sil[eê]ncio|\bno[\s-]?input|nomatch|timeout|\b(?:rej|sil)\d",
     re.IGNORECASE,
@@ -1221,6 +1224,7 @@ class GeradorCT:
         self._notas_caminho = {}
         self._bfs = self._bfs_completo if modo_completo else bfs_caminho_entrada
         self._via_cache = {}
+        self._irmaos_regressivos = []  # ramos opostos (legado) a criar no bloco regressivo
         # o escopo do projeto exige cliente ComboMulti? (titulo do IVR, nome no EEP, estados/alteracoes do versionamento)
         _vers = (spec_model.get("versionamento") or {})
         self._projeto_cm = bc.projeto_exige_cm(
@@ -1609,7 +1613,7 @@ class GeradorCT:
             # L2: ANINAO antes de ANISIM
             def _chave_ordenacao(t):
                 restr = extrair_restricoes_sessao(t["condicao"])
-                return (0 if restr.get("ani") != "anisim" else 1, t["condicao"])
+                return (0 if restr.get("ani") != "anisim" else 1, 1 if _RX_CHAVE_DESATIVADA.search(t["condicao"] or "") else 0, t["condicao"])
 
             vistos_condicao = set()
             cts_antes = len(self.casos_teste)
@@ -1744,11 +1748,20 @@ class GeradorCT:
                         else:
                             passo_acao = _step_transicao(self.spec_model, nome_real, t, sp_t, perfil)
                         steps_jornada = [passo_acao] + steps_jornada
+                    if eh_irmao:
+                        # Ramo oposto (chave desativada / fluxo legado): e REGRESSIVO — entra no bloco regressivo,
+                        # depois dos CTs progressivos do projeto.
+                        self._irmaos_regressivos.append(dict(
+                            estado=nome_real,
+                            alteracao=f"Regressivo — ramo oposto da condicional nova (fluxo legado) — condição: {t['condicao']}",
+                            perfil=perfil, caminho=caminho_completo, sp_final=sp_t, restricoes=restr, steps_extra=steps_jornada,
+                            transicao_final=t if len(caminho_completo) > len(caminho) else None,
+                        ))
+                        continue
                     self._add_ct(
                         bloco_idx, bloco_nome, nome_real, alteracao_txt, perfil, caminho_completo,
                         sp_final=sp_t, restricoes=restr, steps_extra=steps_jornada,
                         transicao_final=t if len(caminho_completo) > len(caminho) else None,
-                        sp_legado=eh_irmao,
                     )
                     continue
 
@@ -1813,7 +1826,7 @@ class GeradorCT:
                     if sp_entrada and sp_entrada[1] in self._sps_novos and sp_entrada[1] not in self._sp_bi_cobertura:
                         self._registrar_sp(sp_entrada, self.casos_teste[cts_antes]["ct_id"])
 
-            if len(self.casos_teste) == cts_antes and transicoes and not concat_alterado:
+            if len(self.casos_teste) == cts_antes and transicoes and not concat_alterado and not self._irmaos_regressivos_do_estado(nome_real):
                 partes = []
                 if sp_antigo_local:
                     partes.append(f"{sp_antigo_local} transição(ões) com SP antigo (fora da VersionamentoBI)")
@@ -2012,6 +2025,9 @@ class GeradorCT:
             )
 
     # ---------- L9: fraseologia obrigatoria p/ prompts na cor do projeto ----------
+
+    def _irmaos_regressivos_do_estado(self, estado):
+        return [x for x in self._irmaos_regressivos if x["estado"] == estado]
 
     def _via_para(self, destino):
         """Estado de uma SPEC ANTERIOR por onde o cliente precisa passar para chegar a `destino` (numa SPEC seguinte):
@@ -2664,6 +2680,14 @@ class GeradorCT:
         bloco_idx = len(self._blocos) + 1
         bloco_nome = "Regressivo"
         self._blocos.append({"numero": bloco_idx, "nome": bloco_nome, "cor": REGRESSIVO_COR, "titulo": f"{bloco_nome} — Preservação do fluxo legado"})
+
+        for irmao in self._irmaos_regressivos:
+            self._add_ct(
+                bloco_idx, bloco_nome, irmao["estado"], irmao["alteracao"], irmao["perfil"], irmao["caminho"],
+                sp_final=irmao["sp_final"], restricoes=irmao["restricoes"], steps_extra=irmao["steps_extra"],
+                transicao_final=irmao["transicao_final"], regressivo=True, sp_legado=True,
+            )
+        self._irmaos_regressivos = []
 
         candidatos = [c for c in self.casos_teste if c.get("sp_final") and not c["regressivo"]]
         if candidatos:
