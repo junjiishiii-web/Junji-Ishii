@@ -3,6 +3,13 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.68',
+    data: '25/11/2026',
+    itens: [
+      'Chave desativada / "DNIS fora da chave X" é REGRESSIVO, mesmo quando marca ScriptPoint novo: o CT vai para o bloco Regressivo (depois dos CTs progressivos do projeto) e o SP novo continua contando na cobertura das Marcações de BI (não aparece como SP de produção).',
+    ],
+  },
+  {
     numero: '2.67',
     data: '25/11/2026',
     itens: [

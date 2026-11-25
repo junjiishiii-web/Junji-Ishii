@@ -1371,6 +1371,9 @@ class GeradorCT:
         # marcacoes novas do projeto (senao SPs antigos apareceriam como marcacao do projeto).
         if regressivo or sp_legado:
             for sp_reg in ([sp_final] if sp_final else []) + [sp for sp in sps_todos if sp != sp_final]:
+                if sp_reg[1] in self._sps_novos:
+                    self._registrar_sp(sp_reg, ct_id)
+                    continue
                 reg = self._sp_regressao.setdefault(sp_reg[1], {"codigo": sp_reg[1], "tipo": sp_reg[0], "cts": [], "estados": []})
                 if ct_id not in reg["cts"]:
                     reg["cts"].append(ct_id)
@@ -1748,12 +1751,14 @@ class GeradorCT:
                         else:
                             passo_acao = _step_transicao(self.spec_model, nome_real, t, sp_t, perfil)
                         steps_jornada = [passo_acao] + steps_jornada
-                    if eh_irmao:
-                        # Ramo oposto (chave desativada / fluxo legado): e REGRESSIVO — entra no bloco regressivo,
-                        # depois dos CTs progressivos do projeto.
+                    chave_off = bool(_RX_CHAVE_DESATIVADA.search(t["condicao"] or ""))
+                    if eh_irmao or chave_off:
+                        # Ramo oposto / chave DESATIVADA ("fora da chave"): e fluxo LEGADO preservado = REGRESSIVO, nao
+                        # teste progressivo — entra no bloco regressivo, depois dos CTs do projeto (o SP novo que ele
+                        # marcar continua contando na cobertura da VersionamentoBI).
                         self._irmaos_regressivos.append(dict(
                             estado=nome_real,
-                            alteracao=f"Regressivo — ramo oposto da condicional nova (fluxo legado) — condição: {t['condicao']}",
+                            alteracao=f"Regressivo — ramo oposto / chave desativada (fluxo legado preservado) — condição: {t['condicao']}",
                             perfil=perfil, caminho=caminho_completo, sp_final=sp_t, restricoes=restr, steps_extra=steps_jornada,
                             transicao_final=t if len(caminho_completo) > len(caminho) else None,
                         ))
