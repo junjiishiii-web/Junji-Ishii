@@ -481,6 +481,9 @@ body {
 }
 .btn-copy:hover { background: var(--clr-navy); color: var(--clr-white); }
 .btn-copy.copiado { background: var(--clr-green); border-color: var(--clr-green); color: var(--clr-white); }
+/* Copiar dentro do cabeçalho da tabela de steps (canto direito) */
+.th-com-acao { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.btn-copy-th { padding: 3px 10px; font-size: 11px; }
 .step-state { color: var(--clr-blue); font-weight: 600; }
 .step-prompt-id { font-family: monospace; font-size: 11px; font-weight: 700; color: var(--clr-navy); }
 .step-prompt-text { font-style: italic; color: #444; }

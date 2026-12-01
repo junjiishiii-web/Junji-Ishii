@@ -3,6 +3,13 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.76',
+    data: '01/12/2026',
+    itens: [
+      'As abas "Cenários (BDD)" e "Execução dos Testes" eram praticamente iguais e foram unidas: ficou só a "Execução dos Testes". O botão 📋 Copiar (steps do CT para colar no JIRA) passou para o canto direito do cabeçalho da tabela de steps, na coluna "Resultado Esperado / Prompt".',
+    ],
+  },
+  {
     numero: '2.75',
     data: '01/12/2026',
     itens: [

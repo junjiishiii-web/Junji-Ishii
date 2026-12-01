@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Modeler Assistant</title>
   <link rel="stylesheet" href="style.css?v=2.56" />
-  <script src="versao.js?v=2.75"></script>
+  <script src="versao.js?v=2.76"></script>
   <script src="automacao.js?v=2.66"></script>
   <script src="conferencia.js?v=2.56"></script>
   <script src="execucao.js?v=2.56"></script>
@@ -108,7 +108,6 @@
     <button class="tab-btn" onclick="switchExcelTab('tabBI', this)">Marcações de BI</button>
     <button class="tab-btn" onclick="switchExcelTab('tabMassa', this)">Massa de Testes</button>
     <button class="tab-btn" onclick="switchExcelTab('tabLegenda', this)">Legenda</button>
-    <button class="tab-btn" onclick="switchExcelTab('tabCenarios', this)">Cenários (BDD)</button>
     <button class="tab-btn" onclick="switchExcelTab('tabExecucao', this)">Execução dos Testes</button>
     <button class="tab-btn" onclick="switchExcelTab('tabRevisao', this)">Revisão Necessária</button>
     <button class="tab-btn" onclick="switchExcelTab('tabAutomacao', this)">🤖 Automação</button>
@@ -228,13 +227,7 @@
       <div id="legendaContent"></div>
     </div>
 
-    <!-- CENÁRIOS (BDD) -->
-    <div class="sheet-panel" id="tabCenarios">
-      <div class="spec-filtro" id="filtroSpecCenarios"></div>
-      <div id="cenariosContainer"></div>
-    </div>
-
-    <!-- EXECUÇÃO DOS TESTES -->
+    <!-- EXECUÇÃO DOS TESTES (inclui o roteiro BDD de cada CT; antes era a aba "Cenários (BDD)") -->
     <div class="sheet-panel" id="tabExecucao">
       <div class="exec-toolbar">
         <div>
@@ -352,8 +345,7 @@
             <tr><td><strong>Marcações de BI</strong></td><td>ScriptPoints marcados na VersionamentoBI para o projeto, o estado de cada marcação e qual CT cobre cada um. Abaixo, em separado, os SPs já existentes em produção que os CTs regressivos conferem.</td></tr>
             <tr><td><strong>Massa de Testes</strong></td><td>Tabela dos CTs com perfil/condição de entrada, contrato, avaliação e comentários.</td></tr>
             <tr><td><strong>Legenda</strong></td><td>Cores dos blocos da modelagem e VDNs de transferência extraídos do EEP.</td></tr>
-            <tr><td><strong>Cenários (BDD)</strong></td><td>O roteiro completo de cada CT: Gherkin, pré-requisito e tabela de steps (ação, estado/prompt, resultado esperado). O botão <em>📋 Copiar</em> copia os steps do CT.</td></tr>
-            <tr><td><strong>Execução dos Testes</strong></td><td>Os mesmos CTs, prontos para executar: status, bug, evidências e barra de evolução (veja abaixo).</td></tr>
+            <tr><td><strong>Execução dos Testes</strong></td><td>O roteiro completo de cada CT (Gherkin, pré-requisito e tabela de steps) já pronto para executar: status, bug, evidências e barra de evolução (veja abaixo). O botão <em>📋 Copiar</em>, no canto direito do cabeçalho da tabela de steps, copia os steps do CT para colar no JIRA.</td></tr>
             <tr><td><strong>Revisão Necessária</strong></td><td>Pontos que a ferramenta não conseguiu decidir sozinha (estado não encontrado, SP já existente ignorado, IVR identificado automaticamente…). Leia antes de começar a executar.</td></tr>
             <tr><td><strong>🤖 Automação</strong></td><td>Escolha da tecnologia (URA Legado, URA ROGUE ou ChatBOT), dados de execução e geração do roteiro de automação (veja abaixo).</td></tr>
           </table>
@@ -1704,10 +1696,8 @@
       </table>`;
 
     // ── 4. CENÁRIOS BDD ──────────────────────────────────────
-    const cenarios = document.getElementById('cenariosContainer');
     filtroSpecs = new Set();
     renderizarFiltroSpec(data);
-    renderizarEmLotes(cenarios, data.casos_teste, false);
     renderizarEmLotes(document.getElementById('execucaoContainer'), data.casos_teste, true);
     evidenciasPorCT = {};
     atualizarResumoExecucao();
@@ -1744,7 +1734,8 @@
           onclick="alternarFiltroSpec(this.dataset.spec)">${escHtml(x)}${saida[x] ? ' (saída)' : ''} · ${cont[x]}</button>`).join('') +
         (filtroSpecs.size ? `<span class="spec-filtro-qtd">Exibindo ${visiveis} de ${data.casos_teste.length} CTs</span>` : '');
     }
-    ['filtroSpecCenarios', 'filtroSpecExecucao'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = html; });
+    const elFiltro = document.getElementById('filtroSpecExecucao');
+    if (elFiltro) elFiltro.innerHTML = html;
     atualizarRotulosExportacao();
   }
   function sufixoFiltroSpec() {
@@ -1763,7 +1754,6 @@
   function redesenharListasCT() {
     if (!cacheModelagem) return;
     const casos = casosFiltradosPorSpec(cacheModelagem);
-    renderizarEmLotes(document.getElementById('cenariosContainer'), casos, false);
     renderizarEmLotes(document.getElementById('execucaoContainer'), casos, true);
     renderizarFiltroSpec(cacheModelagem);
   }
@@ -1843,7 +1833,9 @@
                <option value="blocked"  ${stateQA.status==='blocked'?'selected':''}>Bloqueado ⚠️</option>
              </select>
            </span>`
-        : `<button class="btn-copy" id="copyBtn-${idCt}" onclick="copiarStepsCT('${idCt}')">📋 Copiar</button>`;
+        : '';
+      // Botão Copiar: no canto direito do cabeçalho da coluna "Resultado Esperado / Prompt"
+      const botaoCopiar = `<button type="button" class="btn-copy btn-copy-th" id="copyBtn-${idCt}" title="Copia os steps do CT (sem a coluna Step) para colar no JIRA" onclick="copiarStepsCT('${idCt}')">📋 Copiar</button>`;
       const rodapeExecucao = modoExecucao
         ? `<div class="exec-controles">
              <label class="exec-campo">
@@ -1887,7 +1879,7 @@
               <th style="width:60px;">Step</th>
               <th>Ação (Discar / Condição)</th>
               <th style="width:200px;">Estado</th>
-              <th>Resultado Esperado / Prompt</th>
+              <th><div class="th-com-acao"><span>Resultado Esperado / Prompt</span>${botaoCopiar}</div></th>
             </tr>
           </thead>
           <tbody>${stepsRowsHtml}</tbody>
