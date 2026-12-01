@@ -445,7 +445,7 @@ def _pontuar_transicao(t):
 # Nome de chave em CamelCase ("DNISPushNotificationNaoCabeadaAfDTMF1", "DDDHabilitaSMSCreditoReprovadoNaoCabeado"):
 # diz qual chave esta ligada, nao a situacao do cliente — fica fora dos tracos do cenario.
 _RX_NOME_CHAVE = re.compile(r"\b\w*[a-z][A-Z]\w*[a-z][A-Z]\w*\b")
-_CONFLITOS_CENARIO = (("cred_ok", "cred_nok"), ("movel_sim", "movel_nao"), ("cab_sim", "cab_nao"))
+_CONFLITOS_CENARIO = (("cred_ok", "cred_nok"), ("movel_sim", "movel_nao"), ("cab_sim", "cab_nao"), ("pme_f", "casa_f"))
 _RX_TRANSICAO_ERRO = re.compile(r"\bmax\w*\s*(?:erro|err|sil|rej|inv|tent)|\b(?:rej|inv|sil|noinput|nomatch)\b|timeout|sil[eê]ncio|inv[aá]lid", re.IGNORECASE)
 
 
@@ -469,6 +469,38 @@ def _feat_cenario(txt):
     if "brownfield" in n: f.add("brownfield")
     if re.search(r"alto valor|servicegroupid (?!diferente)", n): f.add("altovalor")
     return frozenset(f)
+
+
+@functools.lru_cache(maxsize=20000)
+def _feat_seg(txt):
+    """Tracos da segmentacao de transferencia: os de sempre + perfil (empresa/PME x casa/residencial)."""
+    f = set(_feat_cenario(txt))
+    n = normalizar_chave(re.sub(r"[,;]", " sep ", _RX_NOME_CHAVE.sub(" ", str(txt or "")))).replace("_", " ")
+    if re.search(r"pme|empresa|cnpj", n): f.add("pme_f")
+    if re.search(r"\bcasa\b|residenc|\bcpf\b", n): f.add("casa_f")
+    return frozenset(f)
+
+
+def _extras_segmentacao(perfil):
+    """Massa que o perfil da tabela do EEP pede (segmento e produtos fixos), escrita como a squad le."""
+    p = str(perfil or "")
+    extras = []
+    m = re.search(r"segmentos?\s+(\d[\d\s,e]*\d)", p, re.IGNORECASE)
+    if m:
+        extras.append(("Segmento", re.sub(r"\s+", " ", m.group(1)).strip() + (" (Purple)" if re.match(r"purple", p, re.IGNORECASE) else " (PME)")))
+    elif re.search(r"fora dos segmentos", p, re.IGNORECASE):
+        extras.append(("Segmento", "fora dos segmentos Purple (10 e 13) e PME (6, 14, 15 e 16)"))
+    if re.search(r"3 produtos fixos", p, re.IGNORECASE) and not re.search(r"menos de 3", p, re.IGNORECASE):
+        extras.append(("Produtos fixos", "TV, Internet e Fone fixo (3 produtos)"))
+    elif re.search(r"menos de 3 produtos fixos", p, re.IGNORECASE):
+        extras.append(("Produtos fixos", "menos de 3 produtos fixos (TV, Internet e Fone fixo)"))
+    elif re.search(r"sem\s+tv", p, re.IGNORECASE):
+        extras.append(("Produtos fixos", "sem TV"))
+    elif re.search(r"sem\s+internet", p, re.IGNORECASE):
+        extras.append(("Produtos fixos", "sem Internet"))
+    elif re.search(r"internet\s*\+\s*tv", p, re.IGNORECASE):
+        extras.append(("Produtos fixos", "Internet + TV"))
+    return extras
 
 
 def _conflitos_cenario(f_a, f_b):
@@ -2001,14 +2033,16 @@ class GeradorCT:
 
     # ---------- L12/L13: cobertura por produto (Tipo B, regra de transferencia pura) ----------
 
-    def gerar_cts_transferencia(self):
+    def gerar_cts_transferencia(self, cenarios=None, segmentacao=False):
         """
         Projeto SO de transferencia (sem alteracao de navegacao): a SPEC e a BASE do caminho e o EEP traz a tabela de
         cenarios com o TARGET/ID de transferencia ATH. Um CT por cenario: percorre a SPEC pelo caminho mais facil
         ate a transferencia ATH (preferindo a transicao cuja condicao combina com o cenario: credito, cliente movel,
         cabeamento...) e valida o ID de transferencia esperado.
         """
-        cenarios = self.eep_model.get("cenarios_transferencia") or []
+        if cenarios is None:
+            cenarios = self.eep_model.get("cenarios_transferencia") or []
+        _ff = _feat_seg if segmentacao else _feat_cenario
         estados = self.spec_model["estados"]
         mapa = self.spec_model["mapa_rotas"]
 
@@ -2041,12 +2075,19 @@ class GeradorCT:
                 for i, (o, _t, d) in enumerate(entradas_transfer[:30])
             ]
 
+        cache_ate = {}
+
         def _caminho_ate(origem, t, f_cen):
+            chave_c = (origem, id(t), None if segmentacao else f_cen)
+            if chave_c in cache_ate:
+                return cache_ate[chave_c]
+            f_bfs = None if segmentacao else f_cen
             restr = restricoes_estritas(t["condicao"])
-            caminho, perfil_ef = self._bfs(self.spec_model, origem, perfil_entrada=restr.get("ani", "aninao"), restricoes_extra=restr, cenario=f_cen)
+            caminho, perfil_ef = self._bfs(self.spec_model, origem, perfil_entrada=restr.get("ani", "aninao"), restricoes_extra=restr, cenario=f_bfs)
             if not caminho:
-                caminho, perfil_ef = self._bfs(self.spec_model, origem, perfil_entrada="aninao", cenario=f_cen)
-            return restr, caminho, perfil_ef
+                caminho, perfil_ef = self._bfs(self.spec_model, origem, perfil_entrada="aninao", cenario=f_bfs)
+            cache_ate[chave_c] = (restr, caminho, perfil_ef)
+            return cache_ate[chave_c]
 
         def _pontos(f_cen, t, caminho, perfil_ef):
             """O caminho INTEIRO (saltos do BFS + transicao final) contra o cenario: ganha pelos tracos do cenario
@@ -2054,13 +2095,15 @@ class GeradorCT:
             por erro (max erro/silencio/rejeicao) so vale se nao houver outro jeito — salvo no cenario de timeout."""
             hops = (self.spec_model.get("_hops_cache") or {}).get((perfil_ef, tuple(caminho))) or []
             textos = [_texto_transicao(h) for h in hops] + [_texto_transicao(t)]
-            feats = [_feat_cenario(x) for x in textos]
+            if segmentacao:
+                textos.append(" ".join(caminho))
+            feats = [_ff(x) for x in textos]
             uniao = set().union(*feats)
             perda = sum(_conflitos_cenario(f_cen, f) for f in feats) + _conflitos_cenario(uniao, uniao)
             erros = 0 if "timeout" in f_cen else sum(1 for x in textos if _RX_TRANSICAO_ERRO.search(x))
             return len(f_cen & uniao) - 2 * perda - erros, perda, erros
 
-        feats_spec = frozenset().union(*(_feat_cenario(_texto_transicao(t)) for dados in estados.values() for t in dados.get("transicoes", [])))
+        feats_spec = frozenset().union(*(_ff(_texto_transicao(t)) for dados in estados.values() for t in dados.get("transicoes", [])))
         rotulo_alvo = (cenarios[0].get("rotulo_alvo") or "Target").strip(": ") or "Target"
         ultimo_grupo, bloco_idx, bloco_nome = None, len(self._blocos), ""
         primeiro_bloco = True
@@ -2073,23 +2116,29 @@ class GeradorCT:
                 bloco_idx += 1
                 bloco_nome = f"Bloco {bloco_idx}"
                 self._blocos.append(
-                    {"numero": bloco_idx, "nome": bloco_nome, "cor": self._cor_bloco(bloco_idx), "titulo": f"{bloco_nome} — {grupo or 'Transferência ATH'}"}
+                    {"numero": bloco_idx, "nome": bloco_nome, "cor": self._cor_bloco(bloco_idx), "titulo": f"{bloco_nome} — {grupo or ('Segmentação de transferência ATH (EEP)' if segmentacao else 'Transferência ATH')}"}
                 )
                 ultimo_grupo = grupo
 
-            texto_cen = " ".join(v for k, v in campos if not re.fullmatch(r"cen[aá]rio", k.strip(), re.IGNORECASE))
-            f_cen = frozenset(_feat_cenario(texto_cen))
+            texto_cen = " ".join((f"{k} {v}" if segmentacao else v) for k, v in campos if not re.fullmatch(r"cen[aá]rio", k.strip(), re.IGNORECASE))
+            f_cen = frozenset(_ff(texto_cen))
             # na ordem do melhor caso (todos os tracos do cenario que a SPEC cita, so os conflitos da transicao final):
             # para assim que nenhuma das restantes consegue passar a melhor ja achada
             teto = len(f_cen & feats_spec)
             otimistas = sorted(
-                ((-(teto - 2 * _conflitos_cenario(f_cen, _feat_cenario(_texto_transicao(t)))), _pontuar_transicao(t),
+                ((-(teto - 2 * _conflitos_cenario(f_cen, _ff(_texto_transicao(t)))), _pontuar_transicao(t),
                   len(t.get("path") or []), k), origem, t, destino)
                 for k, (origem, t, destino) in enumerate(entradas_transfer)
             )
+            if segmentacao:
+                otimistas = sorted(
+                    ((-(len(f_cen & _ff(f"{origem} {_texto_transicao(t)}")) - 2 * _conflitos_cenario(f_cen, _ff(f"{origem} {_texto_transicao(t)}"))), _pontuar_transicao(t),
+                      len(t.get("path") or []), k), origem, t, destino)
+                    for k, (origem, t, destino) in enumerate(entradas_transfer)
+                )[:10]
             melhor = None
             for otimista, origem, t, destino in otimistas:
-                if melhor is not None and (otimista[0], 0, otimista[1], otimista[2]) > melhor[0][:4]:
+                if not segmentacao and melhor is not None and (otimista[0], 0, otimista[1], otimista[2]) > melhor[0][:4]:
                     break
                 _restr, caminho, perfil_ef = _caminho_ate(origem, t, f_cen)
                 if not caminho:
@@ -2124,7 +2173,22 @@ class GeradorCT:
             gherkin = (
                 f"Dado {dado_txt}, Quando {quando_txt} na transferencia para ATH, Então é direcionado para taxonomia {alvo}"
             )
-            nota = "" if pontos > 0 and not perda else " [condições do cenário não localizadas na SPEC: caminho padrão até a transferência; preparar a massa conforme o EEP]"
+            nota = "" if pontos > 0 and not perda else (
+                " [segmentação de transferência vem do EEP e a SPEC não a detalha: caminho padrão até a transferência ATH; preparar a massa do perfil]"
+                if segmentacao else
+                " [condições do cenário não localizadas na SPEC: caminho padrão até a transferência; preparar a massa conforme o EEP]"
+            )
+            if segmentacao:
+                cd = {k: v for k, v in campos}
+                perfil_seg = next((v for k, v in campos if k.lower().startswith("perfil")), "")
+                movel_seg = cd.get("Cliente Claro móvel", "")
+                base_seg = bool(re.search(r"da base residencial", cd.get("Público", ""), re.IGNORECASE)) and not re.search(r"n[aã]o s[aã]o", cd.get("Público", ""), re.IGNORECASE)
+                movel_txt = (" que é cliente Claro móvel" if re.match(r"sim", movel_seg, re.IGNORECASE) else " que não é cliente Claro móvel") if movel_seg else ""
+                gherkin = (
+                    f"Dado cliente {'da base residencial ' if base_seg else ''}{perfil_seg}{movel_txt}"
+                    f"{' com intenção de compra' if base_seg else ''}, Quando a chamada é transferida para ATH, "
+                    f"Então é direcionado para o ID {alvo}"
+                )
             self._add_ct(
                 bloco_idx, bloco_nome, destino,
                 f"Cenário {numero} — {descr_cond}",
@@ -2138,9 +2202,36 @@ class GeradorCT:
                 + [(f"{rotulo_alvo} esperado", alvo)],
             )
 
+    def gerar_cts_segmentacao_transferencia(self):
+        """Regra de transferencia ATH que vive no ESCOPO (EEP), nao na SPEC: a tabela "perfil do cliente -> ID de transferencia"
+        (ex.: Empresas PME + cliente Claro movel -> IDDNIS+BASE+08). Um CT PROGRESSIVO por linha da tabela, num bloco proprio."""
+        seg = self.eep_model.get("segmentacao_transferencia") or []
+        if not seg:
+            return
+        cenarios = []
+        for c in seg:
+            campos = list(c.get("campos") or [])
+            perfil = next((v for k, v in campos if k.lower().startswith("perfil")), "")
+            cenarios.append({**c, "campos": campos + _extras_segmentacao(perfil)})
+        self._progresso(93, "Gerando os CTs da segmentação de transferência ATH (EEP)...")
+        antes = len(self.casos_teste)
+        self.gerar_cts_transferencia(cenarios=cenarios, segmentacao=True)
+        gerados = len(self.casos_teste) - antes
+        self.revisao_necessaria.append(
+            {
+                "tipo": "info_segmentacao_transferencia",
+                "detalhe": f"A segmentação de transferência ATH está no EEP (não na SPEC): {len(seg)} linha(s) da tabela, "
+                f"{gerados} CT(s) progressivos gerados em bloco próprio (um por ID: "
+                + ", ".join(str(c.get("alvo")) for c in seg) + "). A SPEC não detalha a regra: o CT percorre o caminho até a "
+                "transferência ATH e a validação do ID depende da massa do perfil (segmento, produtos, cliente Claro móvel).",
+            }
+        )
+
     def gerar_cts_tipo_b(self):
         if self.eep_model.get("cenarios_transferencia") or self.eep_model.get("tipo_b_transferencia"):
             return self.gerar_cts_transferencia()
+        if self.eep_model.get("segmentacao_transferencia"):
+            return self.gerar_cts_segmentacao_transferencia()
         lista_abas = self.spec_model["lista_abas"]
         estados_transfer = [a for a in lista_abas if "transfer" in a.lower()]
         estado_alvo = estados_transfer[0] if estados_transfer else (lista_abas[0] if lista_abas else None)
@@ -3118,6 +3209,8 @@ class GeradorCT:
                         + ", ".join(sem_ct[:30]) + (" …" if len(sem_ct) > 30 else ""),
                     }
                 )
+        if self.eep_model.get("segmentacao_transferencia") and not self.eep_model.get("cenarios_transferencia"):
+            self.gerar_cts_segmentacao_transferencia()
         self._progresso(96, "Organizando blocos, legenda e BI...")
         if self._transicoes_fora_da_alteracao:
             self.revisao_necessaria.append(

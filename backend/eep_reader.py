@@ -252,6 +252,85 @@ def _tabelas_pdf(pdf_bytes):
         return []
 
 
+_RX_ID_BASE = re.compile(r"[A-Za-z]+\+BASE\+\d+")
+_RX_INTRO_TABELA = re.compile(r"^[ \t]*(Clientes[^\n]{3,120}?):[ \t]*$", re.MULTILINE)
+_RX_TITULO_SECAO = re.compile(r"\n\s*\d+(?:\.\d+)+\.?\s+\S")
+
+
+def _celulas_da_coluna(linhas):
+    """Junta as linhas quebradas pelo PDF ("... (TV, Internet e Fone" + "fixo)") em uma celula por item."""
+    celulas, atual = [], ""
+    for ln in linhas:
+        atual = f"{atual} {ln}".strip() if atual else ln
+        if atual.count("(") > atual.count(")"):
+            continue
+        celulas.append(re.sub(r"\s+", " ", atual))
+        atual = ""
+    if atual:
+        celulas.append(re.sub(r"\s+", " ", atual))
+    return celulas
+
+
+def _segmentacao_transferencia(texto):
+    """Tabelas "Segmentacao de transferencia" do EEP (perfil do cliente -> ID de transferencia ATH, ex.: IDDNIS+BASE+08).
+    O PDF entrega as colunas em sequencia ("Perfil", celulas..., "Cliente Claro movel", celulas..., "Transferencia", IDs).
+    Retorna [{"cenario","alvo","rotulo_alvo","campos":[(coluna, valor)...]}] na ordem do EEP; [] se nao reconhecer."""
+    texto = str(texto or "")
+    if not _RX_ID_BASE.search(texto):
+        return []
+    intros = list(_RX_INTRO_TABELA.finditer(texto))
+    cenarios = []
+    for i, intro in enumerate(intros):
+        fim = intros[i + 1].start() if i + 1 < len(intros) else intro.end() + 3000
+        corpo = texto[intro.end():fim]
+        corte = _RX_TITULO_SECAO.search(corpo)
+        if corte:
+            corpo = corpo[:corte.start()]
+        linhas = [l.strip() for l in corpo.split("\n")]
+        pos_alvo = next((k for k, l in enumerate(linhas) if re.fullmatch(r"transfer[eê]ncias?", l, re.IGNORECASE)), None)
+        if pos_alvo is None:
+            continue
+        ids = _RX_ID_BASE.findall("\n".join(linhas[pos_alvo:]))
+        if not ids:
+            continue
+        colunas, grupo = [], []
+        for l in linhas[:pos_alvo]:
+            if l:
+                grupo.append(l)
+            elif grupo:
+                colunas.append(grupo)
+                grupo = []
+        if grupo:
+            colunas.append(grupo)
+        tabela = []
+        for col in colunas:
+            celulas = _celulas_da_coluna(col[1:])
+            if len(celulas) != len(ids):
+                tabela = []
+                break
+            tabela.append((col[0], celulas))
+        if not tabela:
+            continue
+        publico = re.sub(r"\s+", " ", intro.group(1)).strip()
+        for k, alvo in enumerate(ids):
+            cenarios.append(
+                {
+                    "cenario": str(len(cenarios) + 1),
+                    "alvo": alvo,
+                    "rotulo_alvo": "Transferência",
+                    "campos": [("Público", publico)] + [(cab, cel[k]) for cab, cel in tabela],
+                }
+            )
+    return cenarios
+
+
+def _segmentacao_segura(texto):
+    try:
+        return _segmentacao_transferencia(texto)
+    except Exception:
+        return []
+
+
 def _minerar_texto(texto):
     nome_proj = re.search(r"Nome do Projeto:\s*(.*)", texto)
     jira_ivr = re.search(r"C[oó]digo do Projeto \(JIRA\):\s*(.*)", texto)
@@ -299,6 +378,7 @@ def _minerar_texto(texto):
         "secoes": secoes,
         "campos": campos,
         "indicadores": indicadores,
+        "segmentacao_transferencia": _segmentacao_segura(texto),
     }
 
 
@@ -384,4 +464,5 @@ def minerar_eep(eep_bytes, filename=""):
     dados["cenarios_transferencia"] = dados.get("cenarios_transferencia") or []
     dados["secoes"] = dados.get("secoes") or {}
     dados["campos"] = dados.get("campos") or {}
+    dados["segmentacao_transferencia"] = dados.get("segmentacao_transferencia") or []
     return dados

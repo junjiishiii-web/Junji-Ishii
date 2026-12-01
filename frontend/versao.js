@@ -3,6 +3,13 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.75',
+    data: '01/12/2026',
+    itens: [
+      'Regra de transferência ATH do EEP: a tabela "Segmentação de transferência" (perfil do cliente → ID, ex.: Empresas PME + cliente Claro móvel → IDDNIS+BASE+08) vive no escopo, não na SPEC. A modelagem agora lê essas tabelas do EEP e gera um bloco próprio de CTs PROGRESSIVOS (um por ID de transferência), no fim da lista — os CTs anteriores mantêm a numeração. Cada CT traz a massa do perfil (segmento, produtos fixos, cliente Claro móvel) e o ID esperado.',
+    ],
+  },
+  {
     numero: '2.74',
     data: '01/12/2026',
     itens: [
