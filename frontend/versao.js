@@ -3,6 +3,14 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.72',
+    data: '01/12/2026',
+    itens: [
+      'Coerência dos CTs: as condições de TODOS os steps precisam valer na mesma ligação. O caminho até o estado e a jornada até o fim agora evitam contradições (ex.: "Não ligou de celular" no step 2 e "Ligou de celular? SIM" no step 8; chave ligada num estado e desligada em outro; ANI Sim x ANI Não). CT que ainda assim se contradiz ganha o aviso "⚠️ CT incoerente" e entra na Revisão Necessária.',
+      '"Não ligou de celular" deixa de ser lido como celular (Celular/Fixo agora mostra "fixo"); no nome do CT vira "liga de telefone fixo (não é celular)". ANINÃO/ANISIM do nome só vêm de condição de perfil do ANI — nunca do nome de uma chave (ex.: "Chave ANISIM desativada").',
+    ],
+  },
+  {
     numero: '2.71',
     data: '25/11/2026',
     itens: [

@@ -13,6 +13,7 @@ import re
 from collections import deque
 
 import base_conhecimento as bc
+import coerencia as kz
 from spec_reader import normalizar_chave, resolver_destino
 
 MAX_GHERKIN = 255
@@ -116,12 +117,13 @@ def _dado_do_ct(steps_ate_validacao, contexto):
         _add(ligadas if ligada else desligadas, nome)
     # a chave de "Chave X LIGADA" do mesmo nome que apareceu desligada em outro trecho prevalece como ligada se vier antes
     cliente = "cliente"
-    if re.search(r"\bani\s*n[aã]o\b|aninao", alvo, re.IGNORECASE):
+    ani_fato = next((v for seg in re.split(r"\s+>\s+", alvo) for a, v in kz.fatos_do_texto(seg) if a == "ANI"), None)
+    if ani_fato == "não":
         cliente += " ANINÃO"
-    elif re.search(r"\bani\s*sim\b|anisim", alvo, re.IGNORECASE):
+    elif ani_fato == "sim":
         cliente += " ANISIM"
     if re.search(r"n[aã]o\s+ligou\s+de\s+celular|ligou\s+de\s+celular\??\s*[:=-]?\s*n[aã]o", alvo, re.IGNORECASE):
-        cliente += " que não liga de celular"
+        cliente += " que liga de telefone fixo (não é celular)"
     elif re.search(r"ligou\s+de\s+celular", alvo, re.IGNORECASE):
         cliente += " que liga de celular"
     ligadas, desligadas = ligadas[:1], desligadas[:1]
@@ -256,7 +258,9 @@ def extrair_restricoes_sessao(condicao_texto):
         else:
             res["afterhours"] = "ah"
 
-    if "celular" in txt or "movel" in txt or "móvel" in txt:
+    if kz._RX_NAO_CELULAR.search(txt):
+        res["linha"] = "fixo"   # "Nao ligou de celular" / "Ligou de celular? NAO"
+    elif "celular" in txt or "movel" in txt or "móvel" in txt:
         res["linha"] = "celular"
     elif "fixo" in txt or "fixa" in txt:
         res["linha"] = "fixo"
@@ -272,6 +276,32 @@ def extrair_restricoes_sessao(condicao_texto):
         res["adimplencia"] = "adimplente"
 
     return res
+
+
+def _fatos_estritos(cond):
+    """Fatos "sessao" alem das restricoes classicas: chave X ligada/desligada, liga de celular, produtos RTDM. Dois saltos do
+    mesmo CT que afirmam o contrario (chave ligada num estado e desligada em outro) tornam o CT impossivel."""
+    return {a: v for a, v in kz.fatos_do_texto(cond) if a not in ("ANI", "After Hours")}
+
+
+def restricoes_estritas(cond):
+    return {**extrair_restricoes_sessao(cond), **_fatos_estritos(cond)}
+
+
+def _fatos_da_sessao(steps):
+    """Fatos ja afirmados pelos steps de um CT (o primeiro vence) — a jornada seguinte nao pode contradize-los."""
+    fatos = {}
+    for st in steps or []:
+        acao = str(st.get("acao") or "")
+        if acao.startswith("Ligar na URA"):
+            m = re.search(r"ANI\s*(Sim|Não|Nao)", acao, re.IGNORECASE)
+            if m:
+                fatos.setdefault("ANI", "sim" if m.group(1).lower() == "sim" else "não")
+            continue
+        for seg in kz._segmentos(acao):
+            for a, v in kz.fatos_do_texto(seg):
+                fatos.setdefault(a, v)
+    return fatos
 
 
 def verificar_conflito_sessao(existentes, novas):
@@ -481,15 +511,18 @@ def bfs_caminho_entrada(spec_model, destino_nome, perfil_entrada="aninao", restr
 
     # saidas de cada estado ja resolvidas (destino real, restricoes, pontuacao, tracos): calculadas uma vez por SPEC
     cache_saidas = spec_model.setdefault("_saidas_bfs", {})
+    estado_estrito = [True]   # 1a tentativa: caminho SEM contradicao de chave/celular; depois, o de sempre
 
     def _saidas(atual):
-        if atual not in cache_saidas:
-            cache_saidas[atual] = [
-                (t, resolver_destino(mapa_rotas, t["destino"]), extrair_restricoes_sessao(t["condicao"]),
+        chave_s = (atual, estado_estrito[0])
+        if chave_s not in cache_saidas:
+            cache_saidas[chave_s] = [
+                (t, resolver_destino(mapa_rotas, t["destino"]),
+                 restricoes_estritas(t["condicao"]) if estado_estrito[0] else extrair_restricoes_sessao(t["condicao"]),
                  _pontuar_transicao(t), _feat_cenario(_texto_transicao(t)))
                 for t in estados.get(atual, {}).get("transicoes", [])
             ]
-        return cache_saidas[atual]
+        return cache_saidas[chave_s]
 
     def _busca(perfil_ani, bloquear_hubs, filtro_entrada=None, so_compativeis=False, sem_erros=False):
         restricoes_iniciais = {"ani": perfil_ani}
@@ -575,22 +608,24 @@ def bfs_caminho_entrada(spec_model, destino_nome, perfil_entrada="aninao", restr
     # Por padrao prefere a entrada NATIVA da URA; so cai num hand-off de outra URA se nao houver outra
     # saida. modo "cruzada" forca o caminho que entra por outra URA (regressao de entrada alternativa).
     filtros = ("nativa", None) if modo_entrada == "nativa" else ("cruzada",)
-    for so_compativeis in ((True, False) if cenario else (False,)):
-        for filtro in filtros:
-            for perfil_ani in (perfil_entrada, perfil_alternativo):
-                for bloquear_hubs, sem_erros, estendida in (
-                    (True, True, False), (False, True, False), (True, True, True), (False, True, True),
-                    (True, False, False), (False, False, False),
-                ):
-                    if estendida:
-                        caminho, hops = _busca_estendida(perfil_ani, bloquear_hubs, filtro, so_compativeis)
-                    else:
-                        caminho, hops = _busca(perfil_ani, bloquear_hubs, filtro, so_compativeis, sem_erros)
-                    if caminho:
-                        # guarda as transicoes escolhidas em cada salto: os steps do CT usam EXATAMENTE elas
-                        spec_model.setdefault("_hops_cache", {})[(perfil_ani, tuple(caminho))] = hops
-                        cache_bfs[chave_cache] = (list(caminho), perfil_ani, hops)
-                        return caminho, perfil_ani
+    for estrito in (True, False):
+        estado_estrito[0] = estrito
+        for so_compativeis in ((True, False) if cenario else (False,)):
+            for filtro in filtros:
+                for perfil_ani in (perfil_entrada, perfil_alternativo):
+                    for bloquear_hubs, sem_erros, estendida in (
+                        (True, True, False), (False, True, False), (True, True, True), (False, True, True),
+                        (True, False, False), (False, False, False),
+                    ):
+                        if estendida:
+                            caminho, hops = _busca_estendida(perfil_ani, bloquear_hubs, filtro, so_compativeis)
+                        else:
+                            caminho, hops = _busca(perfil_ani, bloquear_hubs, filtro, so_compativeis, sem_erros)
+                        if caminho:
+                            # guarda as transicoes escolhidas em cada salto: os steps do CT usam EXATAMENTE elas
+                            spec_model.setdefault("_hops_cache", {})[(perfil_ani, tuple(caminho))] = hops
+                            cache_bfs[chave_cache] = (list(caminho), perfil_ani, hops)
+                            return caminho, perfil_ani
     cache_bfs[chave_cache] = ([], perfil_entrada, [])
     return [], perfil_entrada
 
@@ -769,13 +804,18 @@ def _distancia_terminal(spec_model, inicio, visitados, limite=25):
     return resultado
 
 
-def _steps_jornada(spec_model, estado_atual, visitados, limite=25):
+def _conflita_fatos(fatos, t):
+    return any(a in fatos and fatos[a] != v for a, v in kz.fatos_do_texto(_texto_transicao(t)))
+
+
+def _steps_jornada(spec_model, estado_atual, visitados, limite=25, fatos_sessao=None):
     """Continua a jornada DE PONTA A PONTA a partir do estado em que o CT acabou: segue o caminho "feliz" da SPEC
     — passando por estados de coleta de dado e menus — ate uma transferencia, _End_ ou estado sem saida. Em cada
     estado escolhe a saida que nao e erro/silencio/rejeicao, preferindo condicoes positivas (valido, sucesso, sim...)
     e a que chega mais rapido ao desfecho; empate: a mais facil."""
     steps = []
     atual = estado_atual
+    fatos = dict(fatos_sessao or {})
     for _ in range(limite):
         dados = spec_model["estados"].get(atual)
         if not dados or _TERMINAL_RE.match(atual):
@@ -789,6 +829,11 @@ def _steps_jornada(spec_model, estado_atual, visitados, limite=25):
                 candidatos.append((t, destino))
         if not candidatos:
             break
+        if fatos:
+            # so saidas que nao contradizem o que o CT ja exigiu (ex.: nao ligou de celular x "Ligou de celular? SIM")
+            coerentes = [(tc, dc) for tc, dc in candidatos if not _conflita_fatos(fatos, tc)]
+            if coerentes:
+                candidatos = coerentes
         pontuados = []
         for idx_c, (tc, dc) in enumerate(candidatos):
             dist = _distancia_terminal(spec_model, dc, visitados | {atual})
@@ -796,6 +841,8 @@ def _steps_jornada(spec_model, estado_atual, visitados, limite=25):
             pontuados.append((neg, (dist if dist is not None else 99), _pontuar_transicao(tc), 0 if _ELSE_RE.search(tc["condicao"]) else 1, idx_c))
         melhor = min(pontuados)
         t, destino = candidatos[melhor[4]]
+        for a_f, v_f in kz.fatos_do_texto(_texto_transicao(t)):
+            fatos.setdefault(a_f, v_f)
         sp_t = _sp_efetivo_transicao(spec_model, atual, t)
         prompt, _dono = next(_candidatos_prompt_transicao(spec_model, atual, t), (None, None))
         prompt_id = prompt["id"] if prompt else "—"
@@ -1378,7 +1425,7 @@ class GeradorCT:
             ultimo_estado = steps[-1].get("estado")
             if ultimo_estado and ultimo_estado not in ("-", "—"):
                 visitados_ct = {st.get("estado") for st in steps}
-                for passo_jornada in _steps_jornada(self.spec_model, ultimo_estado, visitados_ct):
+                for passo_jornada in _steps_jornada(self.spec_model, ultimo_estado, visitados_ct, fatos_sessao=_fatos_da_sessao(steps)):
                     passo_jornada["step_num"] = len(steps) + 1
                     steps.append(passo_jornada)
         sps_todos = [sp for sp in (sps_todos or []) if sp]
@@ -1504,6 +1551,9 @@ class GeradorCT:
                 if len(sps_todos) > 1
                 else (f"{sp_final[0]}={sp_final[1]}" if sp_final else None)
             ),
+            "incoerencias": [
+                f"{c['assunto']}: {c['a'][0]} (step {c['a'][1]}) x {c['b'][0]} (step {c['b'][1]})" for c in kz.conflitos_do_ct(steps)
+            ],
             "pre_requisito": pre_requisito,
             "requisitos_massa": requisitos_massa,
             "condicoes_massa": condicoes,
@@ -1797,7 +1847,7 @@ class GeradorCT:
                         continue
                     vistos_condicao.add(assinatura)
 
-                    restr = extrair_restricoes_sessao(t["condicao"])
+                    restr = restricoes_estritas(t["condicao"])
                     perfil = restr.get("ani", perfil_base)
                     caminho, perfil_efetivo = self._bfs(self.spec_model, nome_real, perfil_entrada=perfil, restricoes_extra=restr
                     )
@@ -1816,7 +1866,11 @@ class GeradorCT:
                     steps_jornada = []
                     if destino_hop and destino_hop != nome_real:
                         # a jornada segue conforme a SPEC ate a transferencia/fim (nao para no SP de passagem)
-                        steps_jornada = _steps_jornada(self.spec_model, destino_hop, set(caminho_completo))
+                        steps_jornada = _steps_jornada(
+                            self.spec_model, destino_hop, set(caminho_completo),
+                            fatos_sessao=_fatos_da_sessao(montar_steps(
+                                self.spec_model, caminho_completo, perfil, transicao_final=t if len(caminho_completo) > len(caminho) else None)),
+                        )
                     if len(caminho_completo) == len(caminho):
                         # Sem troca de estado: o CT precisa mostrar a ACAO que gera o SP.
                         if _eh_transicao_rej_sil(t["condicao"]):
@@ -1851,7 +1905,7 @@ class GeradorCT:
                         _contar_ignorada(status)
                     continue
 
-                restr = extrair_restricoes_sessao(tentativas[0]["condicao"])
+                restr = restricoes_estritas(tentativas[0]["condicao"])
                 perfil = restr.get("ani", perfil_base)
                 caminho, perfil_efetivo = self._bfs(self.spec_model, nome_real, perfil_entrada=perfil, restricoes_extra=restr
                 )
@@ -1976,7 +2030,7 @@ class GeradorCT:
             ]
 
         def _caminho_ate(origem, t, f_cen):
-            restr = extrair_restricoes_sessao(t["condicao"])
+            restr = restricoes_estritas(t["condicao"])
             caminho, perfil_ef = self._bfs(self.spec_model, origem, perfil_entrada=restr.get("ani", "aninao"), restricoes_extra=restr, cenario=f_cen)
             if not caminho:
                 caminho, perfil_ef = self._bfs(self.spec_model, origem, perfil_entrada="aninao", cenario=f_cen)
@@ -2595,7 +2649,7 @@ class GeradorCT:
             for destino, (_score, t, sp) in escolhidos:
                 if total_saidas >= CAP_SAIDAS_TOTAL:
                     break
-                restr = extrair_restricoes_sessao(t["condicao"])
+                restr = restricoes_estritas(t["condicao"])
                 caminho, perfil_ef = self._bfs(self.spec_model, nome, perfil_entrada=restr.get("ani", "aninao"), restricoes_extra=restr
                 )
                 if not caminho:
@@ -2713,7 +2767,7 @@ class GeradorCT:
                 if not m or m.group(1).lower() in chaves_usadas:
                     continue
                 chaves_usadas.add(m.group(1).lower())
-                restr = extrair_restricoes_sessao(t["condicao"])
+                restr = restricoes_estritas(t["condicao"])
                 caminho, perfil_ef = self._bfs(self.spec_model, nome, perfil_entrada=restr.get("ani", "aninao"), restricoes_extra=restr
                 )
                 if not caminho:
@@ -3090,6 +3144,17 @@ class GeradorCT:
                 }
             )
         self._consolidar_cts()
+        incoerentes = [c for c in self.casos_teste if c.get("incoerencias")]
+        if incoerentes:
+            self.revisao_necessaria.append(
+                {
+                    "tipo": "ct_incoerente",
+                    "detalhe": f"{len(incoerentes)} CT(s) têm condições que se contradizem entre os steps (impossível executar do jeito que está) "
+                    "— o motor não achou um caminho coerente na SPEC: "
+                    + "; ".join(f"{c['ct_id']} ({'; '.join(c['incoerencias'])})" for c in incoerentes[:12])
+                    + (" …" if len(incoerentes) > 12 else "") + ". Confira a SPEC e ajuste o CT manualmente.",
+                }
+            )
         return {
             "casos_teste": self.casos_teste,
             "revisao_necessaria": self.revisao_necessaria,
