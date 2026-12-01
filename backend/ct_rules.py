@@ -79,6 +79,7 @@ _ERRO_BFS_RE = re.compile(
 )
 
 
+@functools.lru_cache(maxsize=50000)
 def _eh_ramo_erro_bfs(condicao):
     """Condicao de erro/tentativas esgotadas: o caminho ATE um estado nao deve passar por ela (e atalho, nao jornada)."""
     return bool(_ERRO_BFS_RE.search(condicao or ""))
@@ -122,6 +123,14 @@ def _dado_do_ct(steps_ate_validacao, contexto):
         cliente += " ANINÃO"
     elif ani_fato == "sim":
         cliente += " ANISIM"
+    produto = next((v for seg in re.split(r"\s+>\s+", alvo) for a, v in kz.fatos_do_texto(seg) if a.startswith("produtos do cliente")), None)
+    if produto:
+        if "apenas m" in produto:
+            cliente += " com apenas produto móvel"
+        elif "apenas res" in produto:
+            cliente += " com apenas produto residencial"
+        else:
+            cliente += " com produto residencial e móvel"
     if re.search(r"n[aã]o\s+ligou\s+de\s+celular|ligou\s+de\s+celular\??\s*[:=-]?\s*n[aã]o", alvo, re.IGNORECASE):
         cliente += " que liga de telefone fixo (não é celular)"
     elif re.search(r"ligou\s+de\s+celular", alvo, re.IGNORECASE):
@@ -311,6 +320,7 @@ def verificar_conflito_sessao(existentes, novas):
     return False
 
 
+@functools.lru_cache(maxsize=20000)
 def _is_hub(nome):
     low = nome.lower()
     return any(kw in low for kw in HUBS_BLACKLIST)
@@ -572,7 +582,7 @@ def bfs_caminho_entrada(spec_model, destino_nome, perfil_entrada="aninao", restr
         fila = deque([([start_state], restricoes_iniciais, [])])
         vistos = {(start_state, tuple(sorted(restricoes_iniciais.items())))}
         expansoes = 0
-        while fila and expansoes < 40000:
+        while fila and expansoes < 6000:
             caminho, restricoes, hops = fila.popleft()
             atual = caminho[-1]
             if atual == destino_nome:

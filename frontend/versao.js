@@ -3,6 +3,14 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.73',
+    data: '01/12/2026',
+    itens: [
+      'Desempenho: a modelagem voltou a ser rápida (a 2.72 travava em "Montando o bloco regressivo" por causa da busca de caminho coerente: 393 s → ~70 s no IVR-246709, localmente).',
+      'Nome do CT agora diz o tipo de produto do cliente quando os steps exigem (RTDM): "Dado cliente ANINÃO com apenas produto móvel com a chave ... ativa, Quando ...".',
+    ],
+  },
+  {
     numero: '2.72',
     data: '01/12/2026',
     itens: [
