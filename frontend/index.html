@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Modeler Assistant</title>
   <link rel="stylesheet" href="style.css?v=2.56" />
-  <script src="versao.js?v=2.76"></script>
+  <script src="versao.js?v=2.77"></script>
   <script src="automacao.js?v=2.66"></script>
   <script src="conferencia.js?v=2.56"></script>
   <script src="execucao.js?v=2.56"></script>
@@ -1681,10 +1681,18 @@
       </table>`;
 
     let vdnRows = "";
+    // Regra de transferência ATH do EEP (perfil -> ID): validada pelos CTs do bloco de segmentação
+    (data.regra_transferencia_ath || []).forEach((r, idx) => {
+      vdnRows += `<tr>
+        <td><strong>Regra ${idx+1}</strong></td>
+        <td>${escHtml(r.perfil)}${r.cts && r.cts.length ? `<br><span style="color:#666;">Validado por: <strong>${escHtml(r.cts.join(', '))}</strong></span>` : ''}</td>
+        <td><strong>${escHtml(r.destino)}</strong></td>
+      </tr>`;
+    });
     (data.vdns_roteamento || []).forEach((v, idx) => {
       const labelVdn = typeof v === 'string' ? v : `${v[0]} ➡️ ${v[1]}`;
       vdnRows += `<tr>
-        <td><strong>Regra ${idx+1}</strong></td>
+        <td><strong>Regra ${(data.regra_transferencia_ath || []).length + idx + 1}</strong></td>
         <td>Roteamento de transferência ATH especializado</td>
         <td>${escHtml(labelVdn)}</td>
       </tr>`;

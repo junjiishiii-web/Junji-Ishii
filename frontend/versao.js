@@ -3,6 +3,13 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.77',
+    data: '01/12/2026',
+    itens: [
+      'Aba Legenda: a tabela "VDNs de Transferência Extraídos do EEP" não fica mais em branco quando o EEP traz a segmentação de transferência ATH — lista cada regra (perfil do cliente → ID, ex.: Empresas PME + cliente Claro móvel → IDDNIS+BASE+08) e o CT do bloco de segmentação que a valida.',
+    ],
+  },
+  {
     numero: '2.76',
     data: '01/12/2026',
     itens: [

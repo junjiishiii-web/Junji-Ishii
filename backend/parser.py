@@ -216,6 +216,7 @@ def gerar_modelagem_testes_completa(spec_bytes, eep_bytes, tipo_a=True, ivr_code
         "jira_ivr": jira_ivr,
         "chaves_api": eep_model.get("chaves", []),
         "vdns_roteamento": eep_model.get("vdns", []),
+        "regra_transferencia_ath": _regra_transferencia_ath(eep_model, plano["casos_teste"]),
         "historico_versionamento": spec_model["versionamento"].get("estados_alterados", []),
         "cor_detectada": cor_detectada,
         "casos_teste": plano["casos_teste"],
@@ -235,6 +236,21 @@ def gerar_modelagem_testes_completa(spec_bytes, eep_bytes, tipo_a=True, ivr_code
         "_eep_model": eep_model,
         "_ivr_code": ivr_code,
     }
+
+
+def _regra_transferencia_ath(eep_model, casos_teste):
+    """Regra de transferencia ATH do EEP (perfil do cliente -> ID de transferencia) para a Legenda,
+    ligada ao CT do bloco de segmentacao que a valida."""
+    saida = []
+    for c in eep_model.get("segmentacao_transferencia") or []:
+        alvo = str(c.get("alvo") or "").strip()
+        if not alvo:
+            continue
+        rx = re.compile(r"\bID " + re.escape(alvo) + r"(?!\d)")
+        cts = [x["ct_id"] for x in casos_teste if rx.search(str(x.get("gherkin") or ""))]
+        perfil = " · ".join(f"{k}: {v}" for k, v in (c.get("campos") or []) if str(v).strip())
+        saida.append({"regra": c.get("cenario") or str(len(saida) + 1), "perfil": perfil, "destino": alvo, "cts": cts})
+    return saida
 
 
 def dados_para_frontend(dados):
