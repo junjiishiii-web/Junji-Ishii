@@ -3,6 +3,13 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.74',
+    data: '01/12/2026',
+    itens: [
+      'CT de fraseologia (prompt/locução) não é mais "SP PENDENTE": os prompts herdam a marcação de ORIGEM ("Trazer marcação de origem") e o SP já vem do caminho (ex.: estados de Transfer). O CT deixa de ter o sufixo "b" no ID e o aviso ⚠️ SP PENDENTE.',
+    ],
+  },
+  {
     numero: '2.73',
     data: '01/12/2026',
     itens: [

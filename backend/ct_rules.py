@@ -1408,7 +1408,7 @@ class GeradorCT:
         tipo, codigo = sp
         self._sp_bi_cobertura.setdefault(codigo, []).append(ct_id)
 
-    def _add_ct(self, bloco_num, bloco_nome, estado, alteracao, perfil, caminho, sp_final=None, regressivo=False, sp_pendente=False, gherkin_override=None, restricoes=None, sps_todos=None, steps_extra=None, transicao_final=None, sp_legado=False, acao_final=None, resultado_inicial=None, condicoes_massa=None):
+    def _add_ct(self, bloco_num, bloco_nome, estado, alteracao, perfil, caminho, sp_final=None, regressivo=False, sp_pendente=False, gherkin_override=None, restricoes=None, sps_todos=None, steps_extra=None, transicao_final=None, sp_legado=False, acao_final=None, resultado_inicial=None, condicoes_massa=None, sem_pendencia=False):
         if not caminho:
             self.revisao_necessaria.append(
                 {
@@ -1441,7 +1441,9 @@ class GeradorCT:
         sps_todos = [sp for sp in (sps_todos or []) if sp]
         if sps_todos and not sp_final:
             sp_final = sps_todos[0]
-        sp_pendente = sp_pendente or (sp_final is None and self.tipo_a and not (regressivo or sp_legado))
+        # sem_pendencia: CT de fraseologia — os prompts herdam a marcacao de ORIGEM ("Trazer marcacao de origem"), o SP vem do
+        # caminho/transicao e o proprio prompt nao tem SP: nao ha SP pendente.
+        sp_pendente = sp_pendente or (sp_final is None and self.tipo_a and not (regressivo or sp_legado or sem_pendencia))
 
         resultado_txt = _formatar_resultado_esperado(steps, sp_final, sp_pendente)
         if resultado_inicial:
@@ -2479,7 +2481,7 @@ class GeradorCT:
                         perfil_e, caminho_e, sp_final=sps_lote[0] if sps_lote else None, sps_todos=sps_lote,
                         gherkin_override=f"Dado cliente {'ANINÃO' if perfil_e == 'aninao' else 'ANISIM'}, Quando chegar ao estado {estado}, "
                         f"Então devem tocar os prompts {lote[0]['id']}{' … ' + lote[-1]['id'] if len(lote) > 1 else ''} conforme a SPEC.",
-                        steps_extra=steps_lote,
+                        steps_extra=steps_lote, sem_pendencia=True,
                     )
                 cobertos.update(p["id"] for p in novos)
                 continue
@@ -2592,6 +2594,7 @@ class GeradorCT:
                     gherkin_override=gherkin,
                     steps_extra=steps_extra,
                     transicao_final=t_ref,
+                    sem_pendencia=True,
                 )
                 cobertos.update(p["id"] for p in prompts)
 
