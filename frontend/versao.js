@@ -3,6 +3,14 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.78',
+    data: '03/12/2026',
+    itens: [
+      'Regressivos do projeto: (1) CTs de chave do projeto DESLIGADA — o ramo legado da SPEC (explícito, ou o "Else" da condição nova) com o título dizendo a chave (ex.: "Dado chave HabilitaMenuPME DESLIGADA ..."), a chave em Pré-requisito e Massa e os SPs novos que NÃO podem ser marcados; (2) CTs de cliente FORA do mailing de sócio e sem CNPJ — não entra no menu novo e segue o fluxo seguinte. As chaves do projeto são as que condicionam 2 ou mais SPs novos (chave sub-validação, como a de CNPJ alfanumérico, fica de fora).',
+      'Regressivos que já existiam e validavam esse ramo legado (ex.: CT-30, CT-40, CT-42) ganharam o título correto: o CT-30 dizia "chave DNISHabilitaWhatsInicio DESATIVADA", mas o caminho dele é a chave HabilitaMenuPME desligada. Os CTs novos entram em bloco próprio no fim da lista (a numeração dos anteriores não muda).',
+    ],
+  },
+  {
     numero: '2.77',
     data: '01/12/2026',
     itens: [

@@ -2227,6 +2227,244 @@ class GeradorCT:
             }
         )
 
+    # ---------- regressivos do PROJETO: chave do projeto desligada + cliente fora do mailing ----------
+
+    def _helpers_transicao(self):
+        novos = self._sps_novos
+
+        def sp_nova(nome, t):
+            sp = _sp_efetivo_transicao(self.spec_model, nome, t)
+            return sp if (sp and sp[1] in novos) else None
+
+        def segs(c):
+            return [s.strip() for s in re.split(r"\s*>\s*", str(c or "")) if s.strip()]
+
+        return sp_nova, segs
+
+    def _pares_chave_off(self):
+        """Chaves do PROJETO (as que condicionam ao menos 2 SPs novos) e, para cada uma, os ramos LEGADOS que valem com a
+        chave DESLIGADA: a transicao com a chave explicitamente desligada ou o "Else" irmao da transicao nova (sem SP novo).
+        Devolve [{"chave", "estado", "trans", "explicita", "sps_novos"}]."""
+        if not self._sps_novos:
+            return []
+        sp_nova, segs = self._helpers_transicao()
+        estados = self.spec_model["estados"]
+        rx_chave = re.compile(r"(?:chave\s+|DNIS\s+(?:na|fora\s+da)\s+chave\s+)([A-Za-z][A-Za-z0-9_]{4,})", re.IGNORECASE)
+        contagem = {}
+        for nome, est in estados.items():
+            for t in est.get("transicoes", []) or []:
+                sp = sp_nova(nome, t)
+                if not sp:
+                    continue
+                for k in set(rx_chave.findall(t.get("condicao") or "")):
+                    contagem.setdefault(k.lower(), (k, set()))[1].add(sp[1])
+        chaves = [k for _l, (k, sps) in sorted(contagem.items(), key=lambda kv: -len(kv[1][1])) if len(sps) >= 2][:3]
+        pares = []
+        for k in chaves:
+            kl = k.lower()
+            rx_off = re.compile(re.escape(k) + r"[^>]{0,30}?(?:desligad|desativad|desabilitad|inativ)", re.IGNORECASE)
+            melhor = {}
+            for nome, est in estados.items():
+                ts = est.get("transicoes", []) or []
+                novas = [t for t in ts if kl in (t.get("condicao") or "").lower() and sp_nova(nome, t)]
+                if not novas:
+                    continue
+                cab = {(segs(t.get("condicao")) or [""])[0].lower() for t in novas}
+                sps_novos = sorted({sp_nova(nome, t)[1] for t in novas})
+                for l in ts:
+                    cond = l.get("condicao") or ""
+                    if _eh_transicao_rej_sil(cond) or _chave_grupo_retentativa(l) is not None or sp_nova(nome, l):
+                        continue
+                    sl = segs(cond)
+                    explicita = bool(rx_off.search(cond))
+                    irmao = len(sl) == 2 and sl[1].lower() == "else" and sl[0].lower() in cab
+                    if not (explicita or irmao):
+                        continue
+                    atual = melhor.get(nome)
+                    if atual is None or (explicita and not atual["explicita"]):
+                        melhor[nome] = {"chave": k, "estado": nome, "trans": l, "explicita": explicita, "sps_novos": sps_novos}
+            ordem = sorted(melhor.values(), key=lambda p: (not p["explicita"],))
+            pares.extend(ordem[:4])
+        return pares
+
+    def _pares_fora_do_mailing(self):
+        """Transicoes NOVAS que dependem de CNPJ / mailing de socio e o "Else" irmao (cliente fora do mailing)."""
+        if not self._sps_novos:
+            return []
+        sp_nova, segs = self._helpers_transicao()
+        saida = []
+        for nome, est in self.spec_model["estados"].items():
+            ts = est.get("transicoes", []) or []
+            for t in ts:
+                cond = t.get("condicao") or ""
+                if not re.search(r"mailing|s[oó]cio", cond, re.IGNORECASE):
+                    continue
+                sp_t = sp_nova(nome, t)
+                st = segs(cond)
+                if not sp_t or len(st) < 2:
+                    continue
+                for e in ts:
+                    se = segs(e.get("condicao"))
+                    if e is not t and len(se) == len(st) and se[:-1] == st[:-1] and se[-1].lower() == "else":
+                        saida.append((nome, t, e, sp_t))
+                        break
+        return saida
+
+    def _regressivo_cobre(self, estado, cond):
+        """Algum CT regressivo ja passa por esta transicao (a acao do step traz a condicao, saindo do estado)?"""
+        cond = str(cond or "").strip()
+        if not cond:
+            return None
+        for c in self.casos_teste:
+            if not c.get("regressivo"):
+                continue
+            passos = c.get("steps") or []
+            for i in range(1, len(passos)):
+                if passos[i - 1].get("estado") == estado and cond in str(passos[i].get("acao") or ""):
+                    return c
+        return None
+
+    @staticmethod
+    def _texto_sps_novos(codigos):
+        cods = list(codigos or [])
+        return ", ".join(cods[:3]) + (" …" if len(cods) > 3 else "")
+
+    def _gherkin_chave_off(self, p, perfil_txt, sp_legado):
+        t, nome = p["trans"], p["estado"]
+        destino = resolver_destino(self.spec_model["mapa_rotas"], t.get("destino")) or t.get("destino")
+        legado = f", SP {sp_legado[0]}={sp_legado[1]}" if sp_legado else ""
+        return abreviar_gherkin(
+            f"Dado chave {p['chave']} DESLIGADA, Quando o cliente percorrer o estado {nome}, "
+            f"Então o fluxo legado é preservado (vai para {destino}{legado}) e os SPs novos ({self._texto_sps_novos(p['sps_novos'])}) NÃO são marcados."
+        )
+
+    def gerar_cts_regressivos_projeto(self):
+        """Regressivos do PROJETO atual, num bloco proprio no fim da lista (a numeracao dos CTs anteriores nao muda):
+        (1) chave do projeto DESLIGADA -> o fluxo legado e preservado (so o que ainda nao tem regressivo);
+        (2) cliente FORA do mailing de socio / sem CNPJ -> nao entra no menu novo e segue o fluxo seguinte."""
+        pares_k = [p for p in self._pares_chave_off() if not self._regressivo_cobre(p["estado"], p["trans"].get("condicao"))]
+        pares_m = self._pares_fora_do_mailing()
+        if not pares_k and not pares_m:
+            return
+        mapa = self.spec_model["mapa_rotas"]
+        bloco_idx = len(self._blocos) + 1
+        bloco_nome = "Regressivo"
+        self._blocos.append(
+            {"numero": bloco_idx, "nome": bloco_nome, "cor": REGRESSIVO_COR,
+             "titulo": f"{bloco_nome} — Chaves do projeto desligadas e cliente fora do mailing"}
+        )
+        self._progresso(94, "Gerando os regressivos de chave desligada e cliente fora do mailing...")
+        criados = {"chave": [], "mailing": []}  # dicts dos CTs (o ct_id pode mudar na consolidacao)
+
+        def _perfil_txt(perfil):
+            return "ANINÃO" if perfil == "aninao" else "ANISIM"
+
+        for p in pares_k:
+            l, nome = p["trans"], p["estado"]
+            restr = restricoes_estritas(l.get("condicao") or "")
+            caminho, perfil_ef = self._bfs(self.spec_model, nome, perfil_entrada=restr.get("ani", "aninao"), restricoes_extra=restr)
+            if not caminho:
+                continue
+            restr = dict(restr)
+            restr["ani"] = perfil_ef
+            destino = resolver_destino(mapa, l.get("destino"))
+            completo = caminho + ([destino] if destino and destino != caminho[-1] else [])
+            sp_l = _sp_efetivo_transicao(self.spec_model, nome, l)
+            caso = self._add_ct(
+                bloco_idx, bloco_nome, nome,
+                f"Regressivo — chave {p['chave']} DESLIGADA: fluxo legado preservado — condição: {l.get('condicao')}",
+                perfil_ef, completo, sp_final=sp_l, regressivo=True, sp_legado=True,
+                gherkin_override=self._gherkin_chave_off(p, _perfil_txt(perfil_ef), sp_l),
+                restricoes=restr, transicao_final=l if len(completo) > len(caminho) else None,
+                condicoes_massa=[(f"Chave {p['chave']}", "DESLIGADA")],
+            )
+            if caso:
+                self._ids_fixos.add(caso["ct_id"])
+                criados["chave"].append(caso)
+
+        nome_mailing = next((c for c in (self.eep_model.get("chaves") or []) if str(c).upper().startswith("AMX_")), "")
+        for nome, t, e, sp_t in pares_m:
+            restr = restricoes_estritas(e.get("condicao") or "")
+            caminho, perfil_ef = self._bfs(self.spec_model, nome, perfil_entrada=restr.get("ani", "aninao"), restricoes_extra=restr)
+            if not caminho:
+                continue
+            restr = dict(restr)
+            restr["ani"] = perfil_ef
+            dest_e = resolver_destino(mapa, e.get("destino"))
+            dest_t = resolver_destino(mapa, t.get("destino")) or t.get("destino")
+            completo = caminho + ([dest_e] if dest_e and dest_e != caminho[-1] else [])
+            sp_e = _sp_efetivo_transicao(self.spec_model, nome, e)
+            chave_txt = next(iter(re.findall(r"chave\s+([A-Za-z][A-Za-z0-9_]{4,})", t.get("condicao") or "", re.IGNORECASE)), "")
+            opcao = (re.split(r"\s*>\s*", (t.get("condicao") or "").strip())[0] or "").strip(" >")
+            opcao = re.sub(r"\s+", " ", opcao)[:45].strip(" -")
+            gherkin = abreviar_gherkin(
+                f"Dado cliente fora do mailing de sócio e sem CNPJ{f' (chave {chave_txt} ligada)' if chave_txt else ''}, "
+                f"Quando {opcao} no estado {nome}, Então NÃO vai para {dest_t} (SP {sp_t[1]} NÃO marcado) e segue para {dest_e}"
+                + (f" ({sp_e[0]}={sp_e[1]})." if sp_e else ".")
+            )
+            massa = [("Cliente", "fora do mailing de sócio e sem CNPJ (não é PME)")]
+            if nome_mailing:
+                massa.append(("Mailing de sócio", f"cliente NÃO está no mailing {nome_mailing}"))
+            if chave_txt:
+                massa.append((f"Chave {chave_txt}", "LIGADA"))
+            caso = self._add_ct(
+                bloco_idx, bloco_nome, nome,
+                f"Regressivo — cliente fora do mailing de sócio: não entra no menu novo — condição: {e.get('condicao')}",
+                perfil_ef, completo, sp_final=sp_e, regressivo=True, sp_legado=True, gherkin_override=gherkin,
+                restricoes=restr, transicao_final=e if len(completo) > len(caminho) else None, condicoes_massa=massa,
+            )
+            if caso:
+                # o motor le "CPF ou CNPJ - válido" da SPEC como documento CNPJ; aqui o cliente NAO e CNPJ
+                for m in caso.get("condicoes_massa") or []:
+                    if isinstance(m, dict) and re.search(r"documento", str(m.get("rotulo")), re.IGNORECASE):
+                        m["valor"] = "CPF válido (o cliente não pode ser CNPJ)"
+                self._ids_fixos.add(caso["ct_id"])
+                criados["mailing"].append(caso)
+
+        if criados["chave"] or criados["mailing"]:
+            self._regr_projeto = criados  # os IDs mudam na consolidacao: o item da Revisao e escrito depois (rotular_regressivos_chave)
+        else:
+            self._blocos.pop()
+
+    def rotular_regressivos_chave(self):
+        """Regressivos que JA existem e validam o ramo legado de uma chave do projeto desligada, mas com o titulo de outra
+        coisa ("saida legada", ou a chave errada): o titulo passa a dizer a chave desligada. Roda depois da consolidacao."""
+        criados = getattr(self, "_regr_projeto", None)
+        if criados:
+            ids = lambda lista: ", ".join(c["ct_id"] for c in lista) or "—"
+            self.revisao_necessaria.append(
+                {
+                    "tipo": "info_regressivos_projeto",
+                    "detalhe": "Regressivos do projeto (bloco próprio, no fim da lista): "
+                    f"{len(criados['chave'])} de chave do projeto DESLIGADA ({ids(criados['chave'])}) e "
+                    f"{len(criados['mailing'])} de cliente fora do mailing de sócio ({ids(criados['mailing'])}). "
+                    "Chave desligada = ramo legado da SPEC (explícito ou o 'Else' da condição nova); confirme com a SPEC se o "
+                    "'Else' é mesmo a chave desligada no seu ambiente.",
+                }
+            )
+        rotulados = set()
+        for p in self._pares_chave_off():
+            c = self._regressivo_cobre(p["estado"], p["trans"].get("condicao"))
+            # so o CT cujo estado principal e o da regra: um CT longo que apenas PASSA pelo ramo nao e "a chave desligada"
+            if not c or id(c) in rotulados or c.get("estado") != p["estado"]:
+                continue
+            gh = str(c.get("gherkin") or "")
+            nomeia_off = re.search(r"desligad|desativad", gh, re.IGNORECASE)
+            if nomeia_off and (not p["explicita"] or p["chave"].lower() in gh.lower()):
+                continue
+            sp_l = _sp_efetivo_transicao(self.spec_model, p["estado"], p["trans"])
+            c["gherkin"] = self._gherkin_chave_off(p, c.get("perfil") or "ANINÃO", sp_l)
+            rotulados.add(id(c))
+            c["alteracao_relatada"] = (
+                f"Regressivo — chave {p['chave']} DESLIGADA: fluxo legado preservado — condição: {p['trans'].get('condicao')}"
+            )
+            pre = str(c.get("pre_requisito") or "")
+            pre = re.sub(r"Alteração:.*$", "", pre, flags=re.DOTALL).strip(" |")
+            c["pre_requisito"] = f"{pre} | Chave {p['chave']}: DESLIGADA | Alteração: {c['alteracao_relatada']}".strip(" |")
+            massa = c.setdefault("condicoes_massa", [])
+            if isinstance(massa, list) and not any(isinstance(m, dict) and m.get("rotulo") == f"Chave {p['chave']}" for m in massa):
+                massa.append({"rotulo": f"Chave {p['chave']}", "valor": "DESLIGADA"})
+
     def gerar_cts_tipo_b(self):
         if self.eep_model.get("cenarios_transferencia") or self.eep_model.get("tipo_b_transferencia"):
             return self.gerar_cts_transferencia()
@@ -3211,6 +3449,8 @@ class GeradorCT:
                 )
         if self.eep_model.get("segmentacao_transferencia") and not self.eep_model.get("cenarios_transferencia"):
             self.gerar_cts_segmentacao_transferencia()
+        if not self.modo_completo and self.tipo_a:
+            self.gerar_cts_regressivos_projeto()
         self._progresso(96, "Organizando blocos, legenda e BI...")
         if self._transicoes_fora_da_alteracao:
             self.revisao_necessaria.append(
@@ -3250,6 +3490,8 @@ class GeradorCT:
                 }
             )
         self._consolidar_cts()
+        if not self.modo_completo and self.tipo_a:
+            self.rotular_regressivos_chave()
         incoerentes = [c for c in self.casos_teste if c.get("incoerencias")]
         if incoerentes:
             self.revisao_necessaria.append(
