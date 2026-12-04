@@ -3,6 +3,14 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.79',
+    data: '04/12/2026',
+    itens: [
+      'Estado NOVO ("Novo estado criado" no versionamento) agora é mapeado 100%: o motor não reconhecia a frase "Novo estado criado" (só "estado novo") e por isso ignorava a tratativa de erro do MenuPME. Agora cada linha da SPEC de um estado novo vira CT — REJ 1ª vez, REJ 2ª vez (MAX REJ, com os ramos After Hours / fora do After Hours), SIL 1ª vez e SIL 2ª vez (MAX SIL) —, com o prompt de cada tentativa (ex.: MenuPME_REJ, MenuPME_SIL) e o SP herdado da origem ("Trazer marcação de origem"), sem "SP PENDENTE".',
+      'Esses CTs entram em bloco próprio no fim da lista (a numeração dos CTs anteriores não muda). Prompts do estado novo que ainda não tocam em nenhum CT ganham CT de fraseologia.',
+    ],
+  },
+  {
     numero: '2.78',
     data: '03/12/2026',
     itens: [

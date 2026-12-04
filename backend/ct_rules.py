@@ -32,7 +32,8 @@ HUBS_BLACKLIST = (
     "timeout", "stay_mesmo", "rechamada", "nesse mesmo estado",
 )
 
-_ESTADO_NOVO_RE = re.compile(r"\bestado\s+novo\b", re.IGNORECASE)
+# "estado novo" / "Novo estado criado" / "estado criado"; NAO "Inclusao de novo estado anterior" (o estado anterior e que e novo)
+_ESTADO_NOVO_RE = re.compile(r"\bestado\s+novo\b|\bnovo\s+estado(?!\s+anterior)\b|\bestado\s+criado\b", re.IGNORECASE)
 _REJ_SIL_RE = re.compile(r"\bREJ\b|\bSIL\b|\bINV\b|\bINC\b|digitou algo diferente|ficou em sil[eê]ncio", re.IGNORECASE)
 
 
@@ -1371,6 +1372,8 @@ class GeradorCT:
     def __init__(self, spec_model, eep_model, tipo_a=True, progress_callback=None, modo_completo=False):
         self.modo_completo = modo_completo
         self._ids_fixos = set()  # CTs que nao se fundem (ex.: um por target de transferencia)
+        self._diferidos = []  # CTs de ESTADO NOVO (REJ/SIL, linhas sem SP) que vao para um bloco proprio no fim (numeracao estavel)
+        self._estados_novos = []  # estados criados nesta versao ("Novo estado criado")
         self._consolidados = 0
         self._notas_caminho = {}
         self._bfs = self._bfs_completo if modo_completo else bfs_caminho_entrada
@@ -1497,7 +1500,10 @@ class GeradorCT:
             resultado_gherkin = "marcar os ScriptPoints " + ", ".join(sp[1] for sp in sps_todos)
         else:
             resultado_gherkin = (
-                f"marcar o ScriptPoint {sp_final[1]}" if sp_final else "preservar o fluxo vigente sem novo SP (SP PENDENTE)"
+                f"marcar o ScriptPoint {sp_final[1]}" if sp_final else (
+                    "preservar o fluxo vigente sem novo SP (SP PENDENTE)" if sp_pendente
+                    else "manter a marcação de origem (sem SP próprio)"
+                )
             )
         if gherkin_override:
             gherkin = abreviar_gherkin(gherkin_override)
@@ -1734,6 +1740,29 @@ class GeradorCT:
             alt_lower = (est.get("alteracao") or "").lower()
             perfil_base = "anisim" if ("anisim" in alt_lower and "aninao" not in alt_lower and "ani nao" not in alt_lower) else "aninao"
             estado_novo = bool(_ESTADO_NOVO_RE.search(est.get("alteracao") or ""))
+            if estado_novo and nome_real not in self._estados_novos:
+                self._estados_novos.append(nome_real)
+
+            def _emitir(diferir, *args, **kwargs):
+                """Estado NOVO: as linhas que o filtro de SP novo descartaria (REJ/SIL, sem SP) sao 100% mapeadas, mas vao
+                para um bloco proprio no fim da lista (a numeracao dos CTs anteriores nao muda) e herdam o SP da origem."""
+                n0 = len(self.casos_teste)
+                passo_antes = kwargs.pop("passo_antes", None)
+                if diferir:
+                    kwargs["sem_pendencia"] = True
+                caso = self._add_ct(*args, **kwargs)
+                if caso and passo_antes:
+                    # a 2a tentativa (MAX REJ/SIL) so acontece depois da 1a: o step da 1a entra antes do step da 2a
+                    passos = caso["steps"]
+                    pos = next((i for i, s in enumerate(passos) if re.search(r"segunda vez", str(s.get("acao")), re.IGNORECASE)), None)
+                    if pos is not None:
+                        passos.insert(pos, dict(passo_antes))
+                        for i, s in enumerate(passos, start=1):
+                            s["step_num"] = i
+                if diferir and len(self.casos_teste) > n0:
+                    self._diferidos.extend(self.casos_teste[n0:])
+                    del self.casos_teste[n0:]
+                return caso
 
             # Sem NENHUM SP publicado na VersionamentoBI pra esta versão
             # (self._sps_novos vazio), nao ha como saber qual das transicoes
@@ -1818,7 +1847,7 @@ class GeradorCT:
                 # carrega SP nenhum (nem novo, nem antigo — e so um prompt
                 # de saida compartilhado).
                 if estado_novo and _eh_transicao_rej_sil(t["condicao"]):
-                    return sp_t, "ok"
+                    return sp_t, "ok_novo"
                 if not self._sps_novos:
                     if usar_dicas and not _transicao_casa_dicas(t, dicas_estado):
                         return sp_t, "fora_alteracao"
@@ -1833,7 +1862,7 @@ class GeradorCT:
                     if eh_irmao:
                         irmaos_por_pai[caminho_t[:-1]] = irmaos_por_pai.get(caminho_t[:-1], 0) + 1
                         return sp_t, "irmao"
-                    return sp_t, "antigo"
+                    return sp_t, "ok_novo" if estado_novo else "antigo"
                 if not sp_t:
                     # Sem NENHUMA marcacao de SP, com a BI ja preenchida:
                     # nenhum sinal de que faz parte desta versao — pode ser
@@ -1843,7 +1872,7 @@ class GeradorCT:
                     if eh_irmao:
                         irmaos_por_pai[caminho_t[:-1]] = irmaos_por_pai.get(caminho_t[:-1], 0) + 1
                         return sp_t, "irmao"
-                    return sp_t, "sem_sp"
+                    return sp_t, "ok_novo" if estado_novo else "sem_sp"
                 return sp_t, "ok"
 
             def _contar_ignorada(status):
@@ -1881,10 +1910,11 @@ class GeradorCT:
                 if not eh_escada:
                     t = unidade[0]
                     sp_t, status = _avaliar(t)
-                    if status not in ("ok", "irmao"):
+                    if status not in ("ok", "irmao", "ok_novo"):
                         _contar_ignorada(status)
                         continue
                     eh_irmao = status == "irmao"
+                    diferir_novo = status == "ok_novo"
 
                     assinatura = normalizar_chave(t["condicao"])
                     if assinatura in vistos_condicao:
@@ -1935,19 +1965,43 @@ class GeradorCT:
                             transicao_final=t if len(caminho_completo) > len(caminho) else None,
                         ))
                         continue
-                    self._add_ct(
-                        bloco_idx, bloco_nome, nome_real, alteracao_txt, perfil, caminho_completo,
-                        sp_final=sp_t, restricoes=restr, steps_extra=steps_jornada,
+                    gherkin_novo = None
+                    if diferir_novo:
+                        st_ret = _step_retentativa(self.spec_model, nome_real, t, sp_t)
+                        p_ret = st_ret.get("prompt_id") if st_ret.get("prompt_id") not in (None, "—", "-") else None
+                        path_t = t.get("path") or [t["condicao"]]
+                        quando_t = ", ".join([path_t[0]] + [(x[:1].lower() + x[1:]) for x in path_t[1:]])
+                        if not destino_hop or destino_hop == nome_real:
+                            alvo_t = f"permanecer no estado {nome_real}" + (f" e tocar o prompt {p_ret}" if p_ret else "")
+                        else:
+                            alvo_t = f"ir para o estado {destino_hop}" + (f" (prompt {p_ret})" if p_ret else "")
+                        gherkin_novo = abreviar_gherkin(
+                            f"Dado cliente, Quando {quando_t} no estado {nome_real}, Então URA deve {alvo_t} e manter a marcação de origem."
+                        )
+                    passo_antes = None
+                    if diferir_novo and re.search(r"segunda vez", t["condicao"], re.IGNORECASE):
+                        t1 = next(
+                            (x for x in transicoes
+                             if x is not t and (x.get("path") or [""])[0] == (t.get("path") or [""])[0]
+                             and len(x.get("path") or []) == 2 and re.search(r"primeira vez", x["path"][1], re.IGNORECASE)),
+                            None,
+                        )
+                        if t1:
+                            passo_antes = _step_retentativa(self.spec_model, nome_real, t1, _sp_efetivo_transicao(self.spec_model, nome_real, t1))
+                    _emitir(
+                        diferir_novo, bloco_idx, bloco_nome, nome_real, alteracao_txt, perfil, caminho_completo,
+                        sp_final=sp_t, restricoes=restr, steps_extra=steps_jornada, gherkin_override=gherkin_novo, passo_antes=passo_antes,
                         transicao_final=t if len(caminho_completo) > len(caminho) else None,
                     )
                     continue
 
                 tentativas = [t for _n, t in sorted(unidade, key=lambda x: x[0])]
                 avaliacoes = [_avaliar(t) for t in tentativas]
-                if not any(status == "ok" for _sp, status in avaliacoes):
+                if not any(status in ("ok", "ok_novo") for _sp, status in avaliacoes):
                     for _sp, status in avaliacoes:
                         _contar_ignorada(status)
                     continue
+                diferir_escada = not any(status == "ok" for _sp, status in avaliacoes)
 
                 restr = restricoes_estritas(tentativas[0]["condicao"])
                 perfil = restr.get("ani", perfil_base)
@@ -1981,8 +2035,8 @@ class GeradorCT:
                 folhas = " → ".join((t.get("path") or [t["condicao"]])[-1] for t in tentativas)
                 rotulo = f"{pai} > {folhas}"
                 alteracao_txt = f"{est['alteracao']} — condição: {rotulo}" if est.get("alteracao") else rotulo
-                self._add_ct(
-                    bloco_idx, bloco_nome, nome_real, alteracao_txt, perfil, caminho,
+                _emitir(
+                    diferir_escada, bloco_idx, bloco_nome, nome_real, alteracao_txt, perfil, caminho,
                     sp_final=sps_escada[0] if sps_escada else None, sps_todos=sps_escada,
                     steps_extra=steps_extra, restricoes=restr,
                 )
@@ -2003,7 +2057,8 @@ class GeradorCT:
                     if sp_entrada and sp_entrada[1] in self._sps_novos and sp_entrada[1] not in self._sp_bi_cobertura:
                         self._registrar_sp(sp_entrada, self.casos_teste[cts_antes]["ct_id"])
 
-            if len(self.casos_teste) == cts_antes and transicoes and not concat_alterado and not self._irmaos_regressivos_do_estado(nome_real):
+            if (len(self.casos_teste) == cts_antes and transicoes and not concat_alterado and not self._irmaos_regressivos_do_estado(nome_real)
+                    and not any(d.get("estado") == nome_real for d in self._diferidos)):
                 partes = []
                 if sp_antigo_local:
                     partes.append(f"{sp_antigo_local} transição(ões) com SP antigo (fora da VersionamentoBI)")
@@ -2226,6 +2281,42 @@ class GeradorCT:
                 "transferência ATH e a validação do ID depende da massa do perfil (segmento, produtos, cliente Claro móvel).",
             }
         )
+
+    # ---------- ESTADO NOVO: 100% das linhas (REJ/SIL, linhas sem SP) e dos prompts ----------
+
+    def gerar_cts_estado_novo(self):
+        """Estado criado nesta versao ("Novo estado criado"): TODA linha e todo prompt sao escopo. As linhas que o filtro de SP novo
+        descartaria (escadas de REJ/SIL, ramos sem SP — o SP vem da origem) entram aqui, num bloco proprio no fim da lista,
+        e os prompts ainda nao ouvidos (locucao) ganham CT de fraseologia."""
+        if not self._estados_novos:
+            return
+        if self._diferidos:
+            bloco_idx = len(self._blocos) + 1
+            bloco_nome = f"Bloco {bloco_idx}"
+            estados = list(dict.fromkeys(d["estado"] for d in self._diferidos))
+            self._blocos.append(
+                {"numero": bloco_idx, "nome": bloco_nome, "cor": self._cor_bloco(bloco_idx),
+                 "titulo": f"{bloco_nome} — Estado novo: tratativa de erro (REJ/SIL) e demais linhas ({', '.join(estados)})"}
+            )
+            for d in self._diferidos:
+                d["bloco"], d["bloco_nome"] = bloco_idx, bloco_nome
+            self.casos_teste.extend(self._diferidos)
+            self.revisao_necessaria.append(
+                {
+                    "tipo": "info_estado_novo_completo",
+                    "detalhe": f"Estado(s) novo(s) {', '.join(self._estados_novos)}: todas as linhas da SPEC são escopo. "
+                    f"{len(self._diferidos)} CT(s) de tratativa de erro (REJ/SIL) e linhas sem SP foram gerados em bloco próprio "
+                    f"({bloco_nome}); o SP desses CTs vem da origem ('Trazer marcação de origem').",
+                }
+            )
+            self._diferidos = []
+        itens = {}
+        for nome in self._estados_novos:
+            prompts = (self.spec_model["estados"].get(nome) or {}).get("prompts") or []
+            if prompts:
+                itens[nome] = [(0, 0, p["id"], "") for p in prompts]
+        if itens:
+            self.gerar_cts_fraseologia(itens)
 
     # ---------- regressivos do PROJETO: chave do projeto desligada + cliente fora do mailing ----------
 
@@ -3451,6 +3542,7 @@ class GeradorCT:
             self.gerar_cts_segmentacao_transferencia()
         if not self.modo_completo and self.tipo_a:
             self.gerar_cts_regressivos_projeto()
+            self.gerar_cts_estado_novo()
         self._progresso(96, "Organizando blocos, legenda e BI...")
         if self._transicoes_fora_da_alteracao:
             self.revisao_necessaria.append(
