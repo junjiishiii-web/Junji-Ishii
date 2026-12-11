@@ -272,7 +272,7 @@ def extrair_restricoes_sessao(condicao_texto):
         res["linha"] = "fixo"   # "Nao ligou de celular" / "Ligou de celular? NAO"
     elif "celular" in txt or "movel" in txt or "móvel" in txt:
         res["linha"] = "celular"
-    elif "fixo" in txt or "fixa" in txt:
+    elif re.search(r"\bfix[oa]\b", txt):  # palavra inteira: "su-FIXO" (prompt com sufixo *_PME) nao e linha fixa
         res["linha"] = "fixo"
 
     if "protocolo valido" in txt or "protocolo válido" in txt:
@@ -1680,19 +1680,23 @@ class GeradorCT:
                     + ") — o projeto inteiro foi desfeito"
                 )
             linhas_rb = [e for e in rollback.get("linhas") or [] if e.get("motivo") is None]
+            anuladas = [e for e in rollback.get("linhas") or [] if str(e.get("motivo") or "").startswith("anulada")]
             if linhas_rb:
                 partes.append(
-                    "alterações desfeitas por rollback: "
-                    + "; ".join(f"{e['nome']} — {e['alteracao'].rstrip('. ')}" for e in linhas_rb)
+                    "rollback declarado em: "
+                    + "; ".join(sorted({f"{e['nome'].strip()} — {e['alteracao'].rstrip('. ')}" for e in linhas_rb}))
                 )
-            mantidos = [
-                e["nome"]
-                for e in estados_alterados
-                if normalizar_chave(e["nome"]) in {normalizar_chave(x["nome"]) for x in linhas_rb}
-            ]
+            if anuladas:
+                partes.append(
+                    "alterações anteriores desses estados, desfeitas pelo rollback: "
+                    + "; ".join(
+                        dict.fromkeys(f"{e['nome'].strip()} — {e['alteracao'].strip().rstrip('. ')}" for e in anuladas)
+                    )
+                )
+            nomes_rb = {normalizar_chave(x["nome"]) for x in linhas_rb}
+            mantidos = sorted({e["nome"] for e in estados_alterados if normalizar_chave(e["nome"]) in nomes_rb})
             aviso_misto = (
-                f" Atenção: {', '.join(mantidos)} também tem outra(s) linha(s) de alteração sem rollback, que foram "
-                "mantidas — confira se também foram desfeitas."
+                f" Atenção: {', '.join(mantidos)} tem alteração POSTERIOR ao rollback, que foi mantida — confira."
                 if mantidos
                 else ""
             )

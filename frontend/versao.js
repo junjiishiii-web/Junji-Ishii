@@ -3,6 +3,14 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.81',
+    data: '11/12/2026',
+    itens: [
+      'Correção: ScriptPoints com a condição "... ouvindo prompt com sufixo *_PME" ficavam SEM CT (ex.: 303201 — MPL_TLV_TemMovel, DTMF "Comprar outros produtos", CNPJ/mailing sócio, MenuPME; e o 303184). O motor lia a palavra "su-FIXO" como "cliente de linha fixa", o que conflitava com o cliente celular do estado e descartava o CT sem avisar. Agora só a palavra inteira "fixo/fixa" conta como linha fixa.',
+      'Rollback no Versionamento ficou completo: quando um bloco posterior traz "Rollback nas alterações" para um estado (ex.: MPL_TLV_MenuClienteNET, MPL_TLV_SomenteProdMovel e MPL_TLV_ProdResEMovel na v6), as alterações ANTERIORES desse mesmo estado também deixam de ser mapeadas (e seus SPs da BI deixam de contar como novos). Alterações posteriores ao rollback continuam valendo.',
+    ],
+  },
+  {
     numero: '2.80',
     data: '11/12/2026',
     itens: [

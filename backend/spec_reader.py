@@ -576,6 +576,22 @@ def parse_versionamento(wb, ivr_code=None, aba_candidatas=("_Versionamento_", "V
                 continue
             estados_alterados.append({"nome": estado_nome, "alteracao": alteracao_desc, "linha": idx + 1})
 
+    # Rollback de um estado desfaz as alteracoes ANTERIORES desse mesmo estado (linhas acima, nos blocos/versoes
+    # anteriores do projeto): nada foi alterado. Alteracoes POSTERIORES ao rollback continuam valendo.
+    limite_rollback = {}
+    for e in rollback_linhas:
+        k = normalizar_chave(e["nome"])
+        limite_rollback[k] = max(limite_rollback.get(k, 0), e["linha"])
+    if limite_rollback:
+        mantidas = []
+        for e in estados_alterados:
+            lim = limite_rollback.get(normalizar_chave(e["nome"]))
+            if lim is not None and e["linha"] < lim:
+                rollback_linhas.append({**e, "motivo": f"anulada pelo rollback posterior (linha {lim})"})
+            else:
+                mantidas.append(e)
+        estados_alterados = mantidas
+
     # Cabecalho com rollback = o projeto inteiro foi desfeito: nada a modelar.
     if rollback_cabecalhos:
         rollback_linhas.extend({**e, "motivo": "cabeçalho do projeto"} for e in estados_alterados)
