@@ -3,6 +3,14 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.82',
+    data: '11/12/2026',
+    itens: [
+      'Estados NOVOS — tratativa de erro otimizada: cada escada vira UM CT só. REJ: chegada (prompt INI) → REJ1 → REJ2 → MAX REJ, com o destino no fim; SIL: INI → SIL1 → SIL2 → MAX SIL. REJ e SIL ficam em CTs SEPARADOS (o MAX encerra/transfere a chamada, então o outro não teria como continuar). Quando o MAX tem duas saídas (ex.: MenuPME dentro / fora do After Hours), há um CT por saída. Antes eram 6 CTs por estado (um por tentativa); na SPEC v7 os CTs de erro dos 4 estados novos caíram de 23 para 9, sem perder nenhum prompt nem SP.',
+      'Prompt de saída do MAX que a SPEC cita mas não existe na aba do destino (ex.: *_MaxREJ_TLV_F na aba Tchau) não é mais trocado por outro prompt qualquer do destino: o CT mostra o prompt que a SPEC manda tocar (sem texto) e a Revisão Necessária avisa que ele não está cadastrado.',
+    ],
+  },
+  {
     numero: '2.81',
     data: '11/12/2026',
     itens: [

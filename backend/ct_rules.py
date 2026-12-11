@@ -1791,18 +1791,36 @@ class GeradorCT:
                 """Estado NOVO: as linhas que o filtro de SP novo descartaria (REJ/SIL, sem SP) sao 100% mapeadas, mas vao
                 para um bloco proprio no fim da lista (a numeracao dos CTs anteriores nao muda) e herdam o SP da origem."""
                 n0 = len(self.casos_teste)
-                passo_antes = kwargs.pop("passo_antes", None)
+                passos_antes = kwargs.pop("passos_antes", None)  # tentativas anteriores da escada (REJ1, REJ2...)
+                gherkin_escada = kwargs.pop("gherkin_escada", None)  # callable(ini_id, ids_das_tentativas) -> gherkin
+                passo_saida = kwargs.pop("passo_saida", None)  # campos do step de saida (prompt citado e nao cadastrado)
                 if diferir:
                     kwargs["sem_pendencia"] = True
                 caso = self._add_ct(*args, **kwargs)
-                if caso and passo_antes:
-                    # a 2a tentativa (MAX REJ/SIL) so acontece depois da 1a: o step da 1a entra antes do step da 2a
+                if caso and passos_antes is not None:
+                    # A escada inteira (INI -> REJ1 -> REJ2 -> MAX) e UM CT so: as tentativas anteriores entram, em ordem,
+                    # antes do step da tentativa final (MAX), que e a que sai do estado.
                     passos = caso["steps"]
-                    pos = next((i for i, s in enumerate(passos) if re.search(r"segunda vez", str(s.get("acao")), re.IGNORECASE)), None)
+                    nome_est = args[2]
+                    pos = next((i for i, s in enumerate(passos)
+                                if re.search(r"max\s*(?:rej|sil)|(?:segunda|2ª)\s*vez", str(s.get("acao")), re.IGNORECASE)), None)
+                    if pos is None:
+                        # sem o texto do MAX no step: antes do primeiro step do destino, depois da chegada no estado
+                        chegada = max((i for i, s in enumerate(passos) if s.get("estado") == nome_est), default=0)
+                        destino_ct = args[5][-1] if len(args) > 5 and args[5] else None
+                        pos = next((i for i, s in enumerate(passos) if i > chegada and s.get("estado") == destino_ct), None)
                     if pos is not None:
-                        passos.insert(pos, dict(passo_antes))
+                        ini = next((s for s in reversed(passos[:pos]) if s.get("estado") == nome_est
+                                    and s.get("prompt_id") not in (None, "", "—", "-")), None)
+                        passos[pos:pos] = [dict(p) for p in passos_antes]
+                        if passo_saida and pos + len(passos_antes) < len(passos):
+                            passos[pos + len(passos_antes)].update(passo_saida)
                         for i, s in enumerate(passos, start=1):
                             s["step_num"] = i
+                        if gherkin_escada:
+                            caso["gherkin"] = gherkin_escada(
+                                ini.get("prompt_id") if ini else None, [p.get("prompt_id") for p in passos_antes]
+                            )
                 if diferir and len(self.casos_teste) > n0:
                     self._diferidos.extend(self.casos_teste[n0:])
                     del self.casos_teste[n0:]
@@ -1931,6 +1949,29 @@ class GeradorCT:
                     self._transicoes_ignoradas_sem_sp += 1
                     sem_sp_local += 1
 
+            # Estado NOVO: cada escada de erro (REJ; SIL) vira UM CT por saida final (MAX) — chegada com o prompt INI, as
+            # tentativas intermediarias (REJ1, REJ2...) em ordem e a saida do MAX no fim. escadas_novo[id(t)]:
+            # None = tentativa intermediaria (ja entra no CT da saida final); lista = tentativas que antecedem este MAX.
+            escadas_novo = {}
+            if estado_novo:
+                rs = [x for x in transicoes if _eh_transicao_rej_sil(x["condicao"])]
+                if rs and not any(_chave_grupo_retentativa(x) for x in rs):
+                    def _sai_do_estado(x):
+                        d = resolver_destino(self.spec_model["mapa_rotas"], x.get("destino"))
+                        return bool(re.search(r"\bmax\b", x["condicao"], re.IGNORECASE)) or bool(d and d != nome_real)
+                    familias = {}
+                    for x in rs:
+                        familias.setdefault("SIL" if _SIL_RE.search(x["condicao"]) else "REJ", []).append(x)
+                    for fam_ts in familias.values():
+                        finais = [x for x in fam_ts if _sai_do_estado(x)]
+                        meio = [x for x in fam_ts if not _sai_do_estado(x)]
+                        if not finais and meio:
+                            finais, meio = [meio[-1]], meio[:-1]
+                        for x in meio:
+                            escadas_novo[id(x)] = None
+                        for x in finais:
+                            escadas_novo[id(x)] = list(meio)
+
             # As tentativas de uma mesma escada de REJ (ou de SIL) — 1ª vez,
             # 2ª vez, 3ª vez... — sao uma sequencia unica de uma so chamada
             # (volta pro mesmo estado ate esgotar e sair): viram UM CT com um
@@ -1959,6 +2000,8 @@ class GeradorCT:
                         continue
                     eh_irmao = status == "irmao"
                     diferir_novo = status == "ok_novo"
+                    if id(t) in escadas_novo and escadas_novo[id(t)] is None:
+                        continue  # tentativa intermediaria: entra no CT da saida final da escada
 
                     assinatura = normalizar_chave(t["condicao"])
                     if assinatura in vistos_condicao:
@@ -2010,9 +2053,29 @@ class GeradorCT:
                         ))
                         continue
                     gherkin_novo = None
+                    passo_saida = None
                     if diferir_novo:
                         st_ret = _step_retentativa(self.spec_model, nome_real, t, sp_t)
                         p_ret = st_ret.get("prompt_id") if st_ret.get("prompt_id") not in (None, "—", "-") else None
+                        prox_t = (t.get("prox_prompt") or "").strip()
+                        if (not p_ret and prox_t and prox_t.lower() not in ("nan", "- sem prompt -") and destino_hop
+                                and destino_hop != nome_real):
+                            # A SPEC manda tocar um prompt que NAO esta cadastrado na aba do destino: o CT mostra o
+                            # prompt que a SPEC cita (nao um outro qualquer do destino) e a Revisao avisa.
+                            p_ret = (destino_hop + prox_t[1:]) if prox_t.startswith("*") else prox_t
+                            passo_saida = {
+                                "prompt_id": p_ret,
+                                "prompt_texto": "— (prompt citado na SPEC, mas sem texto cadastrado)",
+                                "resultado": f"Prompt {p_ret} (texto não cadastrado na SPEC) | segue para {destino_hop}",
+                            }
+                            self.revisao_necessaria.append(
+                                {
+                                    "tipo": "prompt_nao_cadastrado",
+                                    "detalhe": f"A SPEC manda tocar o prompt '{prox_t}' na saída '{(t.get('path') or [t['condicao']])[-1]}' "
+                                    f"do estado {nome_real} (→ {destino_hop}), mas '{p_ret}' não existe na aba {destino_hop}. "
+                                    "O CT indica esse prompt, sem o texto — confira/cadastre o prompt na SPEC.",
+                                }
+                            )
                         path_t = t.get("path") or [t["condicao"]]
                         quando_t = ", ".join([path_t[0]] + [(x[:1].lower() + x[1:]) for x in path_t[1:]])
                         if not destino_hop or destino_hop == nome_real:
@@ -2022,19 +2085,28 @@ class GeradorCT:
                         gherkin_novo = abreviar_gherkin(
                             f"Dado cliente, Quando {quando_t} no estado {nome_real}, Então URA deve {alvo_t} e manter a marcação de origem."
                         )
-                    passo_antes = None
-                    if diferir_novo and re.search(r"segunda vez", t["condicao"], re.IGNORECASE):
-                        t1 = next(
-                            (x for x in transicoes
-                             if x is not t and (x.get("path") or [""])[0] == (t.get("path") or [""])[0]
-                             and len(x.get("path") or []) == 2 and re.search(r"primeira vez", x["path"][1], re.IGNORECASE)),
-                            None,
-                        )
-                        if t1:
-                            passo_antes = _step_retentativa(self.spec_model, nome_real, t1, _sp_efetivo_transicao(self.spec_model, nome_real, t1))
+                    passos_antes = gherkin_escada = None
+                    if diferir_novo and escadas_novo.get(id(t)) is not None:
+                        # UM CT por saida final da escada: INI -> tentativas intermediarias (REJ1, REJ2...) -> MAX
+                        passos_antes = [
+                            _step_retentativa(self.spec_model, nome_real, x, _sp_efetivo_transicao(self.spec_model, nome_real, x))
+                            for x in escadas_novo[id(t)]
+                        ]
+
+                        def gherkin_escada(ini_id, ids_meio, _q=quando_t, _alvo=alvo_t, _nome=nome_real):
+                            curtos = [
+                                re.sub(rf"^{re.escape(_nome)}_", "", str(p))
+                                for p in [ini_id] + list(ids_meio)
+                                if p and p not in ("—", "-")
+                            ]
+                            ouve = f" (ouve {' → '.join(curtos)})" if curtos else ""
+                            return abreviar_gherkin(
+                                f"Dado cliente, Quando {_q} no estado {_nome}{ouve}, Então URA deve {_alvo} e manter a marcação de origem."
+                            )
                     _emitir(
                         diferir_novo, bloco_idx, bloco_nome, nome_real, alteracao_txt, perfil, caminho_completo,
-                        sp_final=sp_t, restricoes=restr, steps_extra=steps_jornada, gherkin_override=gherkin_novo, passo_antes=passo_antes,
+                        sp_final=sp_t, restricoes=restr, steps_extra=steps_jornada, gherkin_override=gherkin_novo,
+                        passos_antes=passos_antes, gherkin_escada=gherkin_escada, passo_saida=passo_saida,
                         transicao_final=t if len(caminho_completo) > len(caminho) else None,
                     )
                     continue
