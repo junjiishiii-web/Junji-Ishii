@@ -1669,7 +1669,47 @@ class GeradorCT:
 
         self._estados_alterados_ref = list(estados_alterados)
 
-        if not estados_alterados:
+        # Rollback no versionamento: a alteracao foi desfeita, nada mudou na URA — nao se modela.
+        rollback = (self.spec_model.get("versionamento") or {}).get("rollback")
+        if rollback and not self.modo_completo:
+            partes = []
+            if rollback.get("total"):
+                partes.append(
+                    "o cabeçalho do projeto no Versionamento indica rollback ("
+                    + "; ".join(rollback.get("cabecalhos") or [])
+                    + ") — o projeto inteiro foi desfeito"
+                )
+            linhas_rb = [e for e in rollback.get("linhas") or [] if e.get("motivo") is None]
+            if linhas_rb:
+                partes.append(
+                    "alterações desfeitas por rollback: "
+                    + "; ".join(f"{e['nome']} — {e['alteracao'].rstrip('. ')}" for e in linhas_rb)
+                )
+            mantidos = [
+                e["nome"]
+                for e in estados_alterados
+                if normalizar_chave(e["nome"]) in {normalizar_chave(x["nome"]) for x in linhas_rb}
+            ]
+            aviso_misto = (
+                f" Atenção: {', '.join(mantidos)} também tem outra(s) linha(s) de alteração sem rollback, que foram "
+                "mantidas — confira se também foram desfeitas."
+                if mantidos
+                else ""
+            )
+            self.revisao_necessaria.append(
+                {
+                    "tipo": "rollback_versionamento",
+                    "detalhe": "Rollback no Versionamento — "
+                    + " | ".join(partes)
+                    + ". Como houve rollback, nada foi alterado na URA e esses cenários NÃO foram mapeados."
+                    + aviso_misto
+                    + (" Nenhum CT foi gerado." if not estados_alterados else ""),
+                }
+            )
+
+        if not estados_alterados and rollback and not self.modo_completo:
+            pass  # rollback ja explicou o vazio: sem plano B de "primeira aba"
+        elif not estados_alterados:
             ivr_usado = self.spec_model.get("ivr_resolvido")
             if ivr_usado:
                 # Com o IVR definido (informado ou descoberto), "nada

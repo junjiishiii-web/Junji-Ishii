@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Modeler Assistant</title>
   <link rel="stylesheet" href="style.css?v=2.56" />
-  <script src="versao.js?v=2.79"></script>
+  <script src="versao.js?v=2.80"></script>
   <script src="automacao.js?v=2.66"></script>
   <script src="conferencia.js?v=2.56"></script>
   <script src="execucao.js?v=2.56"></script>
@@ -1596,7 +1596,7 @@
     document.getElementById('capaTotalCTs').textContent = `${data.casos_teste.length} CTs funcionais mapeados diretamente`;
     const alertaVazio = document.getElementById('capaAlertaVazio');
     if (!data.casos_teste.length) {
-      const motivo = (data.revisao_necessaria || []).find(r => r.tipo === 'versionamento_vazio');
+      const motivo = (data.revisao_necessaria || []).find(r => r.tipo === 'rollback_versionamento' || r.tipo === 'versionamento_vazio');
       alertaVazio.innerHTML = '<strong>⚠️ Nenhum CT foi gerado.</strong> ' +
         escHtml(motivo ? motivo.detalhe : 'Veja a aba Revisão Necessária para o motivo.');
       alertaVazio.style.display = 'block';

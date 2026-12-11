@@ -3,6 +3,14 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.80',
+    data: '11/12/2026',
+    itens: [
+      'Rollback no Versionamento: se uma alteração aparece como desfeita ("Rollback", "Roll-back", "Reversão", "Revertido", "retorno ao comportamento anterior"), ela NÃO é mais mapeada — como houve rollback, nada foi alterado na URA. Vale para a linha do estado (só aquele estado sai), para o cabeçalho do projeto (o projeto inteiro sai, nenhum CT é gerado) e para os ScriptPoints da Versionamento BI (SPs de estado desfeito deixam de contar como novos).',
+      'A aba Revisão Necessária lista o que foi desconsiderado por rollback; se o mesmo estado tem outra linha de alteração sem rollback, ela é mantida e o aviso pede para conferir.',
+    ],
+  },
+  {
     numero: '2.79',
     data: '04/12/2026',
     itens: [

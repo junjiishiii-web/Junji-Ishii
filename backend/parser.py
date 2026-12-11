@@ -105,7 +105,8 @@ def gerar_modelagem_testes_completa(spec_bytes, eep_bytes, tipo_a=True, ivr_code
     transferencia_auto = False
     if tipo_a and not modo_completo and (eep_model.get("cenarios_transferencia") or []):
         sem_projeto_na_spec = not spec_model.get("ivr_resolvido") or not spec_model["versionamento"].get("estados_alterados")
-        if sem_projeto_na_spec:
+        # Rollback no versionamento nao e "projeto sem alteracao de navegacao": foi desfeito, nao se modela.
+        if sem_projeto_na_spec and not spec_model["versionamento"].get("rollback"):
             tipo_a = False
             transferencia_auto = True
 

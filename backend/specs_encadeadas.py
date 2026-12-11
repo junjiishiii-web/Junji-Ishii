@@ -192,6 +192,17 @@ def combinar_specs(itens):
     versionamento = dict(principal["versionamento"])
     versionamento["estados_alterados"] = estados_alterados
     versionamento["cores_estados"] = cores_estados
+    # rollback: junta o de todas as SPECs; "total" so se NENHUMA tem estado alterado valido (todas desfeitas)
+    rbs = [it["modelo"]["versionamento"].get("rollback") for it in itens]
+    rbs = [r for r in rbs if r]
+    if rbs:
+        versionamento["rollback"] = {
+            "total": not estados_alterados and any(r.get("total") for r in rbs),
+            "cabecalhos": [c for r in rbs for c in r.get("cabecalhos") or []],
+            "linhas": [e for r in rbs for e in r.get("linhas") or []],
+        }
+    else:
+        versionamento["rollback"] = None
     combinado["versionamento"] = versionamento
     combinado["versionamento_bi"] = bi
     for chave in ("ivr_resolvido", "ivr_origem", "diag_versionamento", "ivr_sugerido"):

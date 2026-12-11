@@ -489,6 +489,29 @@ def _achar_aba_versionamento(wb, aba_candidatas, bi):
     return None
 
 
+# Rollback no versionamento: a alteracao foi publicada e depois DESFEITA — o comportamento da URA voltou ao
+# anterior, entao nao ha o que testar (nada foi alterado). Cobre "rollback", "roll-back", "roll back",
+# "reversao", "reverter/revertido" e "retorno/voltar ao comportamento|versao|configuracao anterior|original".
+ROLLBACK_RE = re.compile(
+    r"\broll[\s\-]?back\b|\brolled\s+back\b|\brevers[ãa]o\b|\brevert(?:er|id[oa]s?)\b"
+    r"|\b(?:retorn\w*|volt\w*)\s+(?:à|a|ao|para\s+o)\s+(?:comportamento|vers[ãa]o|configura[çc][ãa]o)\s+(?:anterior|original)",
+    re.IGNORECASE,
+)
+
+
+def indica_rollback(texto):
+    return bool(texto) and bool(ROLLBACK_RE.search(str(texto)))
+
+
+def _texto_da_linha(linha):
+    """Junta as celulas de texto de uma linha (ignora datas) — usado p/ achar 'rollback' no cabecalho do bloco."""
+    return " ".join(
+        str(v).strip()
+        for v in linha
+        if v not in (None, "") and not isinstance(v, (datetime.date, datetime.datetime, datetime.time))
+    )
+
+
 def parse_versionamento(wb, ivr_code=None, aba_candidatas=("_Versionamento_", "Versionamento")):
     aba = _achar_aba_versionamento(wb, aba_candidatas, bi=False)
     if not aba:
@@ -514,7 +537,13 @@ def parse_versionamento(wb, ivr_code=None, aba_candidatas=("_Versionamento_", "V
     responsavel = str(linha_ivr[4] or "").strip() or None
 
     estados_alterados = []
+    rollback_cabecalhos = []  # cabecalhos de bloco que declaram rollback (projeto inteiro desfeito)
+    rollback_linhas = []  # linhas de estado cuja alteracao foi desfeita
     for row_bloco in rows_ivr:
+        cab_txt = _texto_da_linha(linhas[row_bloco - 1])
+        if indica_rollback(cab_txt):
+            rollback_cabecalhos.append(cab_txt[:200])
+            continue
         # Layout: estado na col. C e descricao na D (padrao) ou, em SPECs com uma coluna a mais (ex.: URA
         # Identificadora: versao A, data C, estado D, descricao E), uma coluna a direita. Decide pelos dados.
         padrao_c = alt_d = 0
@@ -542,7 +571,18 @@ def parse_versionamento(wb, ivr_code=None, aba_candidatas=("_Versionamento_", "V
                 or re.match(r"^(?:v\.?\s*\d|ivr)", str(linha[0] or "").strip().lower())
             ):
                 break
+            if indica_rollback(alteracao_desc):
+                rollback_linhas.append({"nome": estado_nome, "alteracao": alteracao_desc, "linha": idx + 1})
+                continue
             estados_alterados.append({"nome": estado_nome, "alteracao": alteracao_desc, "linha": idx + 1})
+
+    # Cabecalho com rollback = o projeto inteiro foi desfeito: nada a modelar.
+    if rollback_cabecalhos:
+        rollback_linhas.extend({**e, "motivo": "cabeçalho do projeto"} for e in estados_alterados)
+        estados_alterados = []
+    rollback = None
+    if rollback_cabecalhos or rollback_linhas:
+        rollback = {"total": bool(rollback_cabecalhos), "cabecalhos": rollback_cabecalhos, "linhas": rollback_linhas}
 
     return {
         "blocos": len(rows_ivr),
@@ -550,6 +590,7 @@ def parse_versionamento(wb, ivr_code=None, aba_candidatas=("_Versionamento_", "V
         "ivr": ivr_texto,
         "responsavel": responsavel,
         "estados_alterados": estados_alterados,
+        "rollback": rollback,
     }
 
 
@@ -608,6 +649,9 @@ def parse_versionamento_bi(wb, ivr_code=None, aba_candidatas=("VersionamentoBI",
         # atualizacao que a sobrescreveu): todos entram no escopo.
         linhas_do_bloco = []
         for r in rows_ivr:
+            # Bloco declarado como rollback: os SPs foram desfeitos, nada a modelar.
+            if indica_rollback(_texto_da_linha(linhas[r - 1])):
+                return []
             fim = _find_next_ivr_row(linhas, r)
             linhas_do_bloco.extend(linhas[r - 1 : fim - 1])
 
@@ -627,6 +671,8 @@ def parse_versionamento_bi(wb, ivr_code=None, aba_candidatas=("VersionamentoBI",
         ]
         if not textos:
             continue
+        if any(indica_rollback(t) for t in textos):
+            continue  # SP desfeito por rollback
 
         codigo = None
         descricao = None
@@ -847,6 +893,19 @@ def read_spec(spec_path_or_bytes, ivr_code=None, eep_nome=None, eep_filename="",
     versionamento = parse_versionamento(wb, ivr_code)
     versionamento_bi = parse_versionamento_bi(wb, ivr_code)
     _filtrar_estados_por_cor(spec_path_or_bytes, wb, versionamento)
+
+    # Rollback: SPs de estados cujas alteracoes foram desfeitas (e que nao tem outra alteracao valida no
+    # changelog) tambem saem — senao a BI os traria de volta como "estado so no BI".
+    rb = versionamento.get("rollback")
+    if rb:
+        if rb.get("total"):
+            versionamento_bi = []
+        else:
+            ainda_alterados = {normalizar_chave(e["nome"]) for e in versionamento.get("estados_alterados") or []}
+            desfeitos = {normalizar_chave(e["nome"]) for e in rb.get("linhas") or []} - ainda_alterados
+            versionamento_bi = [
+                sp for sp in versionamento_bi if not (sp.get("estado") and normalizar_chave(sp["estado"]) in desfeitos)
+            ]
 
     # Codigo informado que nao existe nesta SPEC: ve se o nome do projeto do EEP
     # aponta para outro bloco — so para SUGERIR ao usuario (nunca usa sozinho).
