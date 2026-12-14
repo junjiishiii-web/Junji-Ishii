@@ -3,6 +3,13 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.83',
+    data: '14/12/2026',
+    itens: [
+      'Título do CT unido a outro passa a dizer a condição que o CT unido validava. Ex.: o CT que entra no MPL_TLV_TemResidencial (303195) e segue até o DTMF 1 em After Hours (303198) marcava os dois SPs, mas o título não citava o After Hours; agora diz "… tem serviço residencial e, na sequência, DTMF 1 - Comprar outros produtos e está em After Hours". Só vale quando o CT unido é uma continuação do CT principal (o SP dele vem depois nos steps) e o título cabe em 255 caracteres; senão o título original é mantido.',
+    ],
+  },
+  {
     numero: '2.82',
     data: '11/12/2026',
     itens: [

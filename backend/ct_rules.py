@@ -3520,6 +3520,9 @@ class GeradorCT:
         if not fundidos:
             return
 
+        # SPs proprios de cada sobrevivente (antes de receber os dos CTs unidos)
+        sp_proprio = {j: re.findall(r"\d{4,8}", str(self.casos_teste[j].get("sp_final") or "")) for j in set(fundidos.values())}
+
         # une as informacoes dos CTs fundidos no sobrevivente
         for i, j in sorted(fundidos.items()):
             a, b = self.casos_teste[i], self.casos_teste[j]
@@ -3538,6 +3541,31 @@ class GeradorCT:
                 b["gherkin"] = (b["gherkin"] or "").replace(
                     m.group(0), "marcar os ScriptPoints " + ", ".join(x.split("=")[-1] for x in sps_b) + ".", 1
                 )
+            # O titulo tambem diz o que o CT unido validava (ex.: "DTMF 1 - Comprar outros produtos e esta em After
+            # Hours"): senao o CT marca o SP dele sem a condicao (After Hours, DTMF...) aparecer no nome.
+            # So quando o CT unido e uma CONTINUACAO do sobrevivente (o SP unido vem DEPOIS do SP proprio nos steps; se vem
+            # antes e so um pre-requisito do caminho) e ambos sao progressivos (fraseologia/regressivo tem titulo proprio).
+            ma = re.match(r"^Dado .*?, Quando (.*?), Então ", a.get("gherkin") or "", re.DOTALL)
+            mb = re.match(r"^(Dado .*?, Quando )(.*?)(, Então .*)$", b.get("gherkin") or "", re.DOTALL)
+            if ma and mb and not a.get("regressivo") and not b.get("regressivo"):
+                qa = ma.group(1).strip()
+                if (qa and not re.search(r"prompt|percorrer|consultar", qa, re.IGNORECASE)
+                        and normalizar_chave(qa) not in normalizar_chave(b["gherkin"])):
+                    def _pos_sp(c, codigos):
+                        return next((k for k, s in enumerate(c["steps"])
+                                     if any(x in f"{s.get('sp')} {s.get('sp_prompt')}" for x in codigos)), None)
+                    pos_a = _pos_sp(b, re.findall(r"\d{4,8}", str(a.get("sp_final") or "")))
+                    pos_b = _pos_sp(b, sp_proprio.get(j, []))
+                    if pos_a is not None and pos_b is not None and pos_a > pos_b:
+                        pref, qb, suf = mb.group(1), mb.group(2), mb.group(3)
+                        sep = " e, na sequência, "
+                        # cabe em 255: descarta as condicoes MAIS ANTIGAS do sobrevivente (as da chegada), nao a que entra
+                        partes = re.split(r",\s+|\s+e\s+", qb)
+                        while len(partes) > 1 and len(pref) + len(" e ".join(partes)) + len(sep) + len(qa) + len(suf) > MAX_GHERKIN:
+                            partes.pop(0)
+                        # se nem assim cabe, mantem o titulo original (correto) em vez de um titulo cortado no meio
+                        if len(pref) + len(" e ".join(partes)) + len(sep) + len(qa) + len(suf) <= MAX_GHERKIN:
+                            b["gherkin"] = pref + " e ".join(partes) + sep + qa + suf
 
         # renumera
         novos = [i for i in range(len(self.casos_teste)) if i in mantidos]
