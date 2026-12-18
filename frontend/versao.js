@@ -3,6 +3,15 @@
    A primeira entrada da lista é a versão atual (aparece ao lado do botão Manual e no Manual). */
 window.MODELER_VERSOES = [
   {
+    numero: '2.84',
+    data: '18/12/2026',
+    itens: [
+      'ChatBOT — executor 1.15 (baixe de novo): o clique nos botões do bot (ex.: "Quero renovar") espera a mensagem com os botões chegar, clica só no botão do bot (não mais nos balões do QA nem em botões de ofertas antigas) e confere que a resposta saiu; se não sair, manda o texto do botão.',
+      'ChatBOT: estados como "ConsultaContrato" (a API consultando o contrato) não são mais lidos como "o bot pede o número do contrato" — isso parava o CT por falta de massa logo depois do "Sim" e o bot ficava sem resposta.',
+      'ChatBOT: respostas ao disparo HSM — o aceite ("Visualizar") é o próprio "SIM" (não manda "Visualizar" de novo); a recusa abre a conversa com "Agora não"; "[NLU] Perguntou se é golpe" manda "Isso é golpe?" e "Digitou qualquer outra coisa" manda um texto qualquer.',
+    ],
+  },
+  {
     numero: '2.83',
     data: '14/12/2026',
     itens: [

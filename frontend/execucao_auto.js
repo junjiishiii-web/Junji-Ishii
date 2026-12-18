@@ -7,7 +7,7 @@ const EXECUTOR_URL = 'http://127.0.0.1:47123';
 const GRAFANA_DS_UID_ROGUE = 'PC9A941E8F2E49454';   // fonte Jaeger do Grafana do ROGUE (do link do Explore)
 const GRAFANA_CHATBOT = 'http://10.169.0.216:30300';   // Grafana das evidências do ChatBOT (Conversation Finder; exige login)
 let execAuto = { ativo: false, parar: false };
-const EXECUTOR_VERSAO_MIN = '1.14';   // versão do executor_avaya.py que este site espera
+const EXECUTOR_VERSAO_MIN = '1.15';   // versão do executor_avaya.py que este site espera
 function _execExecutorAntigo(st) { return !!st && _execVersaoMenor(st.versao || '0', EXECUTOR_VERSAO_MIN); }
 const _MSG_EXECUTOR_ANTIGO = '⚠️ O executor desta máquina é de uma versão antiga. Feche a janela dele, baixe de novo em <strong>🤖 Automação → Executor automático</strong> e abra o novo <code>iniciar_executor.bat</code>.';
 
@@ -67,6 +67,15 @@ function _execCampoMassaDoEstado(estado) {
 }
 const _RX_PARECE_REGEX = /[\\^$*+?{}|]|\[0-9|\[a-z]-/i;
 
+// O bot pediu mesmo o dado? O nome do estado sozinho engana ("ConsultaContrato" é a API consultando o
+// contrato, não o bot pedindo o número): vale o estado de coleta ou o texto do bot pedindo.
+function _execBotPedeDado(estado, promptTexto) {
+  if (/^consulta|^valida|^api|^switch/i.test(estado || '')) return false;
+  if (/^(coleta|pede|pedir|solicita|captura|informa|digita|recebe|pergunta)/i.test(estado || '')) return true;
+  return /\b(informe|informar|digite|digitar|envie|enviar|me (passa|manda|envia|diga|informa)|qual (é|e) (o|a|seu|sua)|preciso d[oa]|confirme)\b/i
+    .test(String(promptTexto || ''));
+}
+
 // Conversa do ChatBOT: começa com a mensagem inicial ("SIM"); em cada passo, o botão/texto que a SPEC
 // aceita naquela transição (coluna "Dígito / Valor") ou, se o bot pediu um dado, o valor da massa.
 // Última(s) condição(ões) do caminho do passo: é ela que diz o que o QA faz naquele ponto.
@@ -95,6 +104,10 @@ function _execPassosChat(roteiro, massa, inicial) {
       acao = { tipo: 'invalido', texto: '😀', opcoes: [] };            // entrada inválida: um emoji (não é "Sim")
     } else if (/inten[cç][aã]o n[aã]o identificada|outras inten[cç]|\bnone\b/i.test(cond)) {
       acao = { tipo: 'invalido', texto: 'xqzw', opcoes: [] };          // texto que o bot não entende
+    } else if (/digitou qualquer outra coisa|qualquer outra coisa/i.test(cond)) {
+      acao = { tipo: 'invalido', texto: 'xqzw', opcoes: [] };
+    } else if (/perguntou se [eé] golpe|\bgolpe\b/i.test(cond)) {
+      acao = { tipo: 'texto', texto: 'Isso é golpe?', opcoes: [] };    // [NLU] cliente desconfia do disparo
     } else if (/sil[eê]ncio/i.test(cond)) {
       acao = { tipo: 'silencio', texto: '', opcoes: [] };
     } else {
@@ -102,11 +115,16 @@ function _execPassosChat(roteiro, massa, inicial) {
       const opcoes = entradas.filter(e => !_RX_PARECE_REGEX.test(e));
       const pedeDado = !opcoes.length || entradas.some(e => _RX_PARECE_REGEX.test(e));
       const campo = _execCampoMassaDoEstado(anterior.estado);
-      if (pedeDado && campo) {
+      const disparo = !iniciou && /in[ií]cio do atendimento|\bhsm\b/i.test(p.acao || '');
+      if (pedeDado && campo && _execBotPedeDado(anterior.estado, anterior.prompt_texto)) {
         // O bot pede um dado (CPF, CNPJ, nome…): manda a massa; sem massa, o CT para com aviso.
         acao = massa[campo] ? { tipo: 'texto', texto: massa[campo], opcoes: [] } : { tipo: 'falta_massa', campo, texto: '', opcoes: [] };
-      } else if (!iniciou && opcoes.some(o => /^sim\b/i.test(o))) {
-        acao = { tipo: 'texto', texto: inicial, opcoes: [] };          // o "SIM" que inicia a jornada
+      } else if (disparo && opcoes.length && /recus|agora n[aã]o|n[aã]o tenho interesse/i.test(cond)) {
+        // Resposta ao disparo (HSM) recusando: em HML não há o disparo, então a conversa abre com a recusa.
+        acao = { tipo: 'texto', texto: opcoes[0], opcoes: [] };
+      } else if (disparo || (!iniciou && opcoes.some(o => /^sim\b/i.test(o)))) {
+        // O "SIM" que inicia a jornada (em HML ele faz o papel do "Visualizar"/aceite do disparo HSM).
+        acao = { tipo: 'texto', texto: inicial, opcoes: [] };
       } else if (opcoes.length) {
         acao = { tipo: 'botao', texto: opcoes[0], opcoes };           // clica no botão; o texto é a reserva
       } else {

@@ -30,7 +30,7 @@ import traceback
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSAO = "1.14"
+VERSAO = "1.15"
 
 # A janela do executor (console do Windows) não mostra emoji: troca por "?" em vez de quebrar a execução
 # (o CT envia 😀 nas entradas inválidas e o bot manda emojis o tempo todo).
@@ -547,37 +547,66 @@ class WhatsAppWeb:
         caixa.press("Enter")
         return texto
 
-    def clicar_botao(self, opcoes):
-        """Clica no botão do bot cujo texto bate com uma das opções (ex.: "Quero renovar"). True se clicou.
-        No WhatsApp Web os botões aparecem logo abaixo do balão do bot (fora dele), por isso a busca é pelo
-        texto na conversa aberta, do mais recente para o mais antigo."""
-        alvo = [_norm(o) for o in opcoes if o]
-        conversa = self.page.locator("#main")
-        candidatos = conversa.locator('div[role="button"], button, span[dir="auto"]')
-        n = candidatos.count()
-        for i in range(n - 1, max(-1, n - 60), -1):
-            b = candidatos.nth(i)
-            try:
-                rotulo = _norm(b.inner_text() or "")
-            except Exception:
-                continue
-            if rotulo and len(rotulo) <= 40 and any(rotulo == a for a in alvo):
-                b.click()
+    # Botão do bot com este rótulo na conversa aberta (o mais recente), fora dos balões do QA.
+    # Marca o elemento com data-ma-alvo para o clique. Devolve True se achou.
+    _JS_ACHAR_BOTAO = """(rotulos) => {
+      const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '')
+                                      .replace(/\\s+/g, ' ').trim();
+      const alvo = rotulos.map(norm).filter(Boolean);
+      document.querySelectorAll('[data-ma-alvo]').forEach(e => e.removeAttribute('data-ma-alvo'));
+      const main = document.querySelector('#main');
+      if (!main) return false;
+      // Só os botões das mensagens que o bot mandou depois da última mensagem do QA (não os de ofertas antigas).
+      const outs = main.querySelectorAll('div.message-out');
+      const ultimaQa = outs.length ? outs[outs.length - 1] : null;
+      const depois = e => !ultimaQa || (ultimaQa.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const cand = [...main.querySelectorAll('div[role="button"], button, span[dir="auto"]')]
+        .filter(e => !e.closest('div.message-out') && !e.closest('footer') && depois(e));
+      for (let i = cand.length - 1; i >= Math.max(0, cand.length - 80); i--) {
+        const r = norm(cand[i].innerText);
+        if (r && r.length <= 40 && alvo.includes(r)) { cand[i].setAttribute('data-ma-alvo', '1'); return true; }
+      }
+      return false;
+    }"""
+
+    def tem_botao(self, rotulos):
+        try:
+            return bool(self.page.evaluate(self._JS_ACHAR_BOTAO, [r for r in rotulos if r]))
+        except Exception:
+            return False
+
+    def _enviou_algo(self, limite=6):
+        """O QA mandou uma mensagem nova (balão sem a marca de "visto")?"""
+        fim = time.time() + limite
+        while time.time() < fim:
+            if self.page.evaluate("""() => [...document.querySelectorAll('div.message-out')]
+                                      .some(m => m.dataset.maVisto === undefined)"""):
+                return True
+            time.sleep(0.5)
+        return False
+
+    def clicar_botao(self, rotulos):
+        """Clica no botão do bot com um destes rótulos (ex.: "Quero renovar") e confere que a resposta saiu.
+        Só o rótulo do botão: os sinônimos que o bot aceita por texto ("sim", "ok"…) também aparecem nos
+        balões do QA e levariam o clique para o lugar errado. True se clicou e a mensagem foi enviada."""
+        if self.tem_botao(rotulos):
+            self.page.locator("[data-ma-alvo]").first.click()
+            if self._enviou_algo():
                 return True
         # Lista ("Ver opções"/"Selecione"): abre a lista, escolhe e envia.
         for texto_lista in ("Ver opções", "Selecione", "Opções", "Escolha"):
-            loc = self.page.get_by_text(texto_lista, exact=False)
+            loc = self.page.locator("#main").get_by_text(texto_lista, exact=False)
             if loc.count():
                 loc.last.click()
                 time.sleep(1)
-                for o in opcoes:
+                for o in rotulos:
                     item = self.page.get_by_text(o, exact=True)
                     if item.count():
                         item.last.click()
                         enviar = self.page.locator('div[role="button"][aria-label="Enviar"], span[data-icon="send"]')
                         if enviar.count():
                             enviar.last.click()
-                        return True
+                        return self._enviou_algo()
                 self.page.keyboard.press("Escape")
                 break
         return False
@@ -828,8 +857,16 @@ class Execucao:
                     terminou_calado = sem_resposta and not novas
                     self.ev(f"{alvo}: bot respondeu {novas} mensagem(ns) ao silêncio" if novas else f"{alvo}: o bot não reagiu ao silêncio")
                     continue
-                if opcoes and wa.clicar_botao(opcoes + ([texto] if texto else [])):
-                    self.ev(f"{alvo}: cliquei no botão “{opcoes[0]}”")
+                rotulos = [texto or (opcoes[0] if opcoes else "")]
+                if tipo == "botao" and rotulos[0] and not wa.tem_botao(rotulos):
+                    # O bot ainda está mandando a mensagem com os botões (API, oferta longa): espera eles aparecerem.
+                    self.ev(f"{alvo}: aguardando o botão “{rotulos[0]}” aparecer")
+                    fim_b = time.time() + espera
+                    while time.time() < fim_b and not wa.tem_botao(rotulos):
+                        self._dormir(1.5)
+                    wa.marcar_vistas()
+                if tipo == "botao" and rotulos[0] and wa.clicar_botao(rotulos):
+                    self.ev(f"{alvo}: cliquei no botão “{rotulos[0]}”")
                 else:
                     enviar = texto or (opcoes[0] if opcoes else "")
                     # Entrada inválida: se o emoji não for aceito, "oi" serve (também não é um valor válido).
